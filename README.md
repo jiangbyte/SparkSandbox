@@ -1,11 +1,11 @@
 # SparkSandbox
 
-[![Version](https://img.shields.io/badge/version-0.1.0-blue)](./spark_sandbox/__init__.py)
-[![License](https://img.shields.io/badge/license-MIT-green)](./LICENSE)
-[![Platform](https://img.shields.io/badge/platform-Linux-lightgrey)](#)
-[![C++](https://img.shields.io/badge/C%2B%2B-20-00599C?logo=cplusplus)](#)
-[![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](#)
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.110%2B-009688?logo=fastapi&logoColor=white)](#)
+![Version](https://img.shields.io/badge/version-0.1.0-blue)
+![License](https://img.shields.io/badge/license-MIT-green)
+![Platform](https://img.shields.io/badge/platform-Linux-lightgrey)
+![C++](https://img.shields.io/badge/C%2B%2B-20-00599C?logo=cplusplus)
+![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-0.110%2B-009688?logo=fastapi&logoColor=white)
 
 隔离执行用户代码的 HTTP 沙箱：编译 / 运行，返回 stdout、stderr、资源用量与执行状态；支持多测例、checker、interactive pipeline、文件仓与 SSE 流式输出。
 

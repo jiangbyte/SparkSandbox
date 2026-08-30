@@ -301,6 +301,9 @@ class OrchestratorCore:
         if lang.compile is None:
             return ProcessResult(Status.SUCCEEDED, Stage.NONE), "", None, None, ""
 
+        # 语言 YAML 中的 compile.limits 优先于服务端 default_compile_limits
+        effective_compile_limits = lang.compile.limits or compile_limits
+
         work.mkdir(parents=True, exist_ok=True)
         prep_dir = work / "prep"
         prep_dir.mkdir(exist_ok=True)
@@ -310,7 +313,7 @@ class OrchestratorCore:
             source=source,
             compile_argv=lang.compile.argv,
             compile_env=lang.compile.env,
-            compile_limits=compile_limits.to_dict(),
+            compile_limits=effective_compile_limits.to_dict(),
             exe_filename=lang.exe_filename,
         )
         cached = self.compile_cache.materialize(cache_key, prep_dir)
@@ -337,7 +340,7 @@ class OrchestratorCore:
                 argv=list(lang.compile.argv),
                 env=list(lang.compile.env),
                 seccomp=lang.compile.seccomp,
-                limits=compile_limits,
+                limits=effective_compile_limits,
             ),
         )
 

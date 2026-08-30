@@ -96,9 +96,14 @@ languages:
         - "TMPDIR={workspace}"
       seccomp: none
       memory_limit_check_only: true
-      # JVM 线程多，默认 processes=32 并发下易误杀
+      # JVM 线程计入 NPROC；-1 在引擎里会回退到请求默认 32，须显式抬高
       limits:
-        processes: -1
+        cpu_time_ms: 1000
+        real_time_ms: 3000
+        memory_bytes: 268435456
+        stack_bytes: 134217728
+        processes: 512
+        output_bytes: 1048576
 
   - id: go
     label: Go
@@ -152,7 +157,8 @@ languages:
     run:
       argv: ["{exe}"]
       env: []
-      seccomp: c_cpp
+      # rust 标准库 syscall 多于纯 C；c_cpp 会 SIGSYS
+      seccomp: general
 
   # SQLite CLI：本地文件库；seccomp=sql_client（可写库文件）
   - id: sql_sqlite
