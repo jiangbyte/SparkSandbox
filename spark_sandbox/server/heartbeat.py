@@ -236,6 +236,7 @@ class HeartbeatReporter:
         worker_pool_size: int = 0,
         pool_stats: Callable[[], dict[str, Any]] | None = None,
         compile_cache_stats: Callable[[], dict[str, Any]] | None = None,
+        languages_info: Callable[[], dict[str, Any]] | None = None,
         client: httpx.AsyncClient | None = None,
     ) -> None:
         self._url = url.strip()
@@ -248,6 +249,7 @@ class HeartbeatReporter:
         self._worker_pool_size = int(worker_pool_size)
         self._pool_stats = pool_stats
         self._compile_cache_stats = compile_cache_stats
+        self._languages_info = languages_info
         self._client = client
         self._owns_client = client is None
         self._task: asyncio.Task[None] | None = None
@@ -283,6 +285,11 @@ class HeartbeatReporter:
             if self._compile_cache_stats
             else {}
         )
+        languages = (
+            _safe_call(self._languages_info, "languages.info()")
+            if self._languages_info
+            else {}
+        )
         try:
             node = collect_node_info()
         except Exception:  # noqa: BLE001
@@ -313,6 +320,7 @@ class HeartbeatReporter:
             "resources": resources,
             "pool": pool,
             "compile_cache": compile_cache,
+            "languages": languages,
         }
 
     def build_encrypted_body(self, *, aad: bytes | None = None) -> dict[str, Any]:

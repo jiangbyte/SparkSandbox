@@ -224,12 +224,17 @@ def test_build_payload_includes_listen_and_capacity():
         worker_pool_size=4,
         pool_stats=lambda: {"pool_size": 4},
         compile_cache_stats=lambda: {"hits": 1, "misses": 2},
+        languages_info=lambda: {
+            "keys": ["python3"],
+            "languages": [{"id": "python3", "label": "Python 3", "source_filename": "main.py"}],
+        },
     )
     data = reporter.build_payload()
     assert data["listen"] == {"host": "0.0.0.0", "port": 8080}
     assert data["capacity"] == {"max_concurrency": 8, "worker_pool_size": 4}
     assert data["pool"] == {"pool_size": 4}
     assert data["compile_cache"] == {"hits": 1, "misses": 2}
+    assert data["languages"]["keys"] == ["python3"]
     assert data["uptime_seconds"] >= 9
     assert isinstance(data["node"]["hostname"], str)
     assert data["resources"]["cpu_count"] >= 0

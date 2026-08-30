@@ -67,6 +67,10 @@ def create_app(config: ServerConfig | None = None) -> FastAPI:
                 worker_pool_size=cfg.worker_pool_size,
                 pool_stats=lambda: orch.pool.stats(),
                 compile_cache_stats=lambda: orch.compile_cache.stats(),
+                languages_info=lambda: {
+                    "keys": orch.languages.keys(),
+                    "languages": orch.languages.list_public(),
+                },
             )
             reporter.start()
             logger.info(

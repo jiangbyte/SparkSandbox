@@ -67,6 +67,7 @@ Canonical（`\n` 分隔，仅两行）：
 | `capacity` | `max_concurrency`、`worker_pool_size` |
 | `resources` | `cpu_count`、`load_avg_*`、`memory_*`、`process_rss_bytes` / `process_vms_bytes`（Linux） |
 | `pool` / `compile_cache` | 同 `/v1/health` 完整统计 |
+| `languages` | 同 `/v1/languages`：`keys` + 公开元数据列表 |
 
 单次超时 5s，失败仅日志，下一轮继续。无密钥无法读明文；推荐先验签再解密。
 

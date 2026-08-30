@@ -358,11 +358,17 @@ httpx.post("http://127.0.0.1:8080/v1/run", content=body, headers=headers)
     "total_bytes": 0,
     "hits": 0,
     "misses": 0
+  },
+  "languages": {
+    "keys": ["c11", "cpp17", "python3", "java17", "go", "nodejs", "rust", "sql_sqlite"],
+    "languages": [
+      { "id": "python3", "label": "Python 3", "source_filename": "main.py" }
+    ]
   }
 }
 ```
 
-加密只包一层信封，**不删减字段**；`pool` / `compile_cache` 与 `GET /v1/health` 同结构。无密钥无法读明文。
+加密只包一层信封，**不删减字段**；`pool` / `compile_cache` 与 `GET /v1/health` 同结构；`languages` 与 `GET /v1/languages` 同结构。无密钥无法读明文。
 
 Python 解密参考（非 SDK）：
 
