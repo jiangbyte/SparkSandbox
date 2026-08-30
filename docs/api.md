@@ -44,7 +44,7 @@ Canonical（`\n` 分隔，仅两行）：
 
 ### 1.1 主动心跳上报（出站）
 
-非入站 API。开启后服务按间隔向 `heartbeat_url` 发 `POST`，始终带三个 `X-Spark-*` 头（算法同 §1），与 `signing_enabled` 无关。开启时须配置 `heartbeat_url` + `signing_secret`。
+非入站 API。开启后服务按间隔向 `heartbeat_url` 发 `POST`：三个 `X-Spark-*` HMAC 头 + **AES-256-GCM 加密 body**（密钥由 `signing_secret` 派生），与 `signing_enabled` 无关。开启时须配置 `heartbeat_url` + `signing_secret`。
 
 | 键 | 环境变量 | 默认 |
 |----|----------|------|
@@ -52,19 +52,23 @@ Canonical（`\n` 分隔，仅两行）：
 | `heartbeat_url` | `SPARK_SANDBOX_HEARTBEAT_URL` | `""` |
 | `heartbeat_interval_seconds` | `SPARK_SANDBOX_HEARTBEAT_INTERVAL_SECONDS` | `30`（最小 5） |
 
-Body 主要字段：
+线上 body 信封：`{ "v": 1, "alg": "A256GCM", "iv": "<b64>", "ciphertext": "<b64>" }`（无业务明文）。
+
+解密：密钥 `SHA256("spark-sandbox-heartbeat-aes256-v1" || 0x00 || utf8(secret))`；AAD = `utf8(X-Spark-Timestamp)`；AES-GCM 解密后得 JSON 明文。
+
+明文主要字段（解密后完整结构，与加密前一致；文档示例勿当缩减）：
 
 | 字段 | 说明 |
 |------|------|
 | `service` / `version` / `status` | 服务标识 |
 | `started_at` / `sent_at` / `uptime_seconds` | 启动与上报时间 |
-| `node` | 主机名、pid、平台、arch、python、`ips` / `primary_ip` |
+| `node` | `hostname` `pid` `platform` `platform_release` `arch` `python` `ips` `primary_ip` |
 | `listen` | 配置的监听 `host` / `port` |
 | `capacity` | `max_concurrency`、`worker_pool_size` |
-| `resources` | CPU 核数、loadavg、内存与本进程 RSS/VMS（Linux `/proc`） |
-| `pool` / `compile_cache` | 同 `/v1/health` |
+| `resources` | `cpu_count`、`load_avg_*`、`memory_*`、`process_rss_bytes` / `process_vms_bytes`（Linux） |
+| `pool` / `compile_cache` | 同 `/v1/health` 完整统计 |
 
-单次超时 5s，失败仅日志，下一轮继续。接收方验签方式与入站相同。
+单次超时 5s，失败仅日志，下一轮继续。无密钥无法读明文；推荐先验签再解密。
 
 ---
 

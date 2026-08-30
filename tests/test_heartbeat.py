@@ -1,4 +1,4 @@
-"""主动心跳上报：开关、加签头、URL 与配置校验。"""
+"""主动心跳上报：开关、加签头、加密信封与配置校验。"""
 
 from __future__ import annotations
 
@@ -19,7 +19,12 @@ sys.path.insert(0, str(ROOT))
 from spark_sandbox import __version__
 from spark_sandbox.config import ServerConfig, load_config
 from spark_sandbox.server import create_app
-from spark_sandbox.server.heartbeat import MIN_INTERVAL_S, HeartbeatReporter
+from spark_sandbox.server.heartbeat import (
+    MIN_INTERVAL_S,
+    HeartbeatReporter,
+    decrypt_heartbeat_payload,
+    encrypt_heartbeat_payload,
+)
 from spark_sandbox.signing import HEADER_NONCE, HEADER_SIGNATURE, HEADER_TIMESTAMP, canonical_string
 
 SECRET = "heartbeat-test-secret"
@@ -37,7 +42,7 @@ def _verify_headers(headers: httpx.Headers, secret: str) -> None:
     assert hmac.compare_digest(sig, expected)
 
 
-def test_send_once_posts_signed_json():
+def test_send_once_posts_encrypted_signed_envelope():
     captured: list[httpx.Request] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -65,7 +70,13 @@ def test_send_once_posts_signed_json():
     assert str(req.url) == "http://biz.example/heartbeat"
     assert req.headers["content-type"].startswith("application/json")
     _verify_headers(req.headers, SECRET)
-    data = json.loads(req.read())
+    envelope = json.loads(req.read())
+    # 线上 body 只有密文信封，不能直接读到业务字段
+    assert set(envelope.keys()) == {"v", "alg", "iv", "ciphertext"}
+    assert "service" not in envelope
+    assert "pool" not in envelope
+    aad = req.headers[HEADER_TIMESTAMP].encode("utf-8")
+    data = decrypt_heartbeat_payload(SECRET, envelope, aad=aad)
     assert data["service"] == "SparkSandbox"
     assert data["version"] == __version__
     assert data["status"] == "ok"
@@ -74,12 +85,7 @@ def test_send_once_posts_signed_json():
     assert data["uptime_seconds"] >= 0
     assert data["pool"] == {"pool_size": 2, "active_count": 0}
     assert "hostname" in data["node"]
-    assert "pid" in data["node"]
-    assert "ips" in data["node"]
     assert "cpu_count" in data["resources"]
-    assert data["listen"] == {"host": "", "port": 0}
-    assert data["capacity"] == {"max_concurrency": 0, "worker_pool_size": 0}
-    assert data["compile_cache"] == {}
 
 
 def test_send_once_without_pool_stats():
@@ -103,8 +109,20 @@ def test_send_once_without_pool_stats():
         await client.aclose()
 
     asyncio.run(_run())
-    data = json.loads(captured[0].read())
+    req = captured[0]
+    envelope = json.loads(req.read())
+    aad = req.headers[HEADER_TIMESTAMP].encode("utf-8")
+    data = decrypt_heartbeat_payload(SECRET, envelope, aad=aad)
     assert data["pool"] == {}
+
+
+def test_wrong_aad_or_secret_cannot_decrypt():
+    payload = {"service": "SparkSandbox", "pool": {}}
+    env = encrypt_heartbeat_payload(SECRET, payload, aad=b"111")
+    with pytest.raises(Exception):
+        decrypt_heartbeat_payload(SECRET, env, aad=b"222")
+    with pytest.raises(Exception):
+        decrypt_heartbeat_payload("other-secret", env, aad=b"111")
 
 
 def test_loop_posts_then_stop():

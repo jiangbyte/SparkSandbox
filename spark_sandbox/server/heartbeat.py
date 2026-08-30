@@ -1,4 +1,7 @@
-"""主动心跳上报：按间隔向业务 URL POST JSON，并用 HMAC 加签。
+"""主动心跳上报：按间隔向业务 URL POST 加密 JSON，并用 HMAC 加签。
+
+Body 使用 AES-256-GCM 加密（密钥由 signing_secret 派生），HTTP 上仅为密文信封；
+请求头仍带三个 X-Spark-* HMAC 头。
 
 Copyright (c) 2026 SparkSandbox
 Author: Charlie
@@ -7,23 +10,76 @@ Author: Charlie
 from __future__ import annotations
 
 import asyncio
+import base64
+import hashlib
+import json
 import logging
 import os
 import platform
+import secrets
 import socket
 import time
 from pathlib import Path
 from typing import Any, Callable
 
 import httpx
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from spark_sandbox import __version__
-from spark_sandbox.signing import sign_request
+from spark_sandbox.signing import HEADER_TIMESTAMP, sign_request
 
 logger = logging.getLogger(__name__)
 
 HEARTBEAT_TIMEOUT_S = 5.0
 MIN_INTERVAL_S = 5.0
+HEARTBEAT_ENC_ALG = "A256GCM"
+HEARTBEAT_ENC_VERSION = 1
+_KEY_INFO = b"spark-sandbox-heartbeat-aes256-v1"
+
+
+def derive_heartbeat_key(secret: str) -> bytes:
+    """由 signing_secret 派生 32 字节 AES 密钥。"""
+    return hashlib.sha256(_KEY_INFO + b"\0" + secret.encode("utf-8")).digest()
+
+
+def encrypt_heartbeat_payload(
+    secret: str,
+    payload: dict[str, Any],
+    *,
+    aad: bytes | None = None,
+) -> dict[str, Any]:
+    """将明文心跳 dict 加密为可 JSON 序列化的信封（无明文业务字段）。"""
+    key = derive_heartbeat_key(secret)
+    iv = secrets.token_bytes(12)
+    plaintext = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    ciphertext = AESGCM(key).encrypt(iv, plaintext, aad)
+    return {
+        "v": HEARTBEAT_ENC_VERSION,
+        "alg": HEARTBEAT_ENC_ALG,
+        "iv": base64.b64encode(iv).decode("ascii"),
+        "ciphertext": base64.b64encode(ciphertext).decode("ascii"),
+    }
+
+
+def decrypt_heartbeat_payload(
+    secret: str,
+    envelope: dict[str, Any],
+    *,
+    aad: bytes | None = None,
+) -> dict[str, Any]:
+    """解密心跳信封；供接收方与测试使用。"""
+    if int(envelope.get("v", 0)) != HEARTBEAT_ENC_VERSION:
+        raise ValueError(f"unsupported heartbeat envelope version: {envelope.get('v')}")
+    if envelope.get("alg") != HEARTBEAT_ENC_ALG:
+        raise ValueError(f"unsupported heartbeat alg: {envelope.get('alg')}")
+    iv = base64.b64decode(envelope["iv"])
+    ciphertext = base64.b64decode(envelope["ciphertext"])
+    key = derive_heartbeat_key(secret)
+    plaintext = AESGCM(key).decrypt(iv, ciphertext, aad)
+    data = json.loads(plaintext.decode("utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError("decrypted heartbeat payload must be an object")
+    return data
 
 
 def _safe_call(fn: Callable[[], dict[str, Any]], label: str) -> dict[str, Any]:
@@ -62,7 +118,6 @@ def _collect_ipv4s(hostname: str) -> list[str]:
                 found.append(ip)
     except OSError:
         pass
-    # 去重且保持稳定顺序
     return list(dict.fromkeys(found))
 
 
@@ -131,7 +186,6 @@ def _read_meminfo() -> dict[str, int]:
             value = int(parts[0])
         except ValueError:
             continue
-        # 通常为 kB
         if len(parts) > 1 and parts[1].lower() == "kb":
             value *= 1024
         result[key] = value
@@ -167,7 +221,7 @@ def _read_process_memory() -> dict[str, int]:
 
 
 class HeartbeatReporter:
-    """后台循环向 ``heartbeat_url`` 发送加签心跳。"""
+    """后台循环向 ``heartbeat_url`` 发送加密且加签的心跳。"""
 
     def __init__(
         self,
@@ -221,7 +275,7 @@ class HeartbeatReporter:
             self._client = None
 
     def build_payload(self) -> dict[str, Any]:
-        """构造心跳 JSON 体（含节点信息与资源）。"""
+        """构造明文心跳 dict（发送前会再加密）。"""
         now = time.time()
         pool = _safe_call(self._pool_stats, "pool.stats()") if self._pool_stats else {}
         compile_cache = (
@@ -261,14 +315,21 @@ class HeartbeatReporter:
             "compile_cache": compile_cache,
         }
 
+    def build_encrypted_body(self, *, aad: bytes | None = None) -> dict[str, Any]:
+        """构造线上发送的加密信封。"""
+        return encrypt_heartbeat_payload(self._secret, self.build_payload(), aad=aad)
+
     async def send_once(self) -> None:
-        """发送一次心跳（供循环与测试调用）。"""
+        """发送一次加密心跳（供循环与测试调用）。"""
         if self._client is None:
             self._client = httpx.AsyncClient(timeout=HEARTBEAT_TIMEOUT_S)
             self._owns_client = True
         headers = {"Content-Type": "application/json"}
-        headers.update(sign_request(self._secret))
-        body = self.build_payload()
+        sign_headers = sign_request(self._secret)
+        headers.update(sign_headers)
+        # AAD 绑定请求时间戳，密文与头一致才可解密
+        aad = sign_headers[HEADER_TIMESTAMP].encode("utf-8")
+        body = self.build_encrypted_body(aad=aad)
         resp = await self._client.post(self._url, json=body, headers=headers)
         if resp.status_code >= 400:
             logger.warning(

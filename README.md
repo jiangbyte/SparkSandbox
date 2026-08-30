@@ -284,9 +284,27 @@ httpx.post("http://127.0.0.1:8080/v1/run", content=body, headers=headers)
 | `heartbeat_url` / `SPARK_SANDBOX_HEARTBEAT_URL` | `""` | 接收心跳的完整 URL |
 | `heartbeat_interval_seconds` / `SPARK_SANDBOX_HEARTBEAT_INTERVAL_SECONDS` | `30` | 间隔（秒，最小 5） |
 
-开启时须同时配置非空 `heartbeat_url` 与 `signing_secret`，否则进程拒绝启动。心跳**始终加签**（三个 `X-Spark-*` 头，算法同上），与入站 `signing_enabled` 无关。失败只打日志，不拖垮主服务。
+开启时须同时配置非空 `heartbeat_url` 与 `signing_secret`，否则进程拒绝启动。心跳**始终加签**（三个 `X-Spark-*` 头），且 **body 始终 AES-256-GCM 加密**（密钥由同一 `signing_secret` 派生），与入站 `signing_enabled` 无关。失败只打日志，不拖垮主服务。
 
-请求体示例（`Content-Type: application/json`）：
+线上请求体仅为密文信封（看不到节点/资源等明文）：
+
+```json
+{
+  "v": 1,
+  "alg": "A256GCM",
+  "iv": "<base64 12-byte IV>",
+  "ciphertext": "<base64 AES-GCM(ciphertext||tag)>"
+}
+```
+
+**解密（接收方）**
+
+1. （推荐）校验三个 `X-Spark-*` 头（算法同入站验签）。
+2. AES 密钥：`SHA256("spark-sandbox-heartbeat-aes256-v1" || 0x00 || utf8(signing_secret))`（32 字节）。
+3. AAD = `utf8(X-Spark-Timestamp)`（须与请求头完全一致）。
+4. `AES-256-GCM` 解密 `iv` + `ciphertext`，得到 UTF-8 JSON 明文。
+
+明文字段示例（解密后，与加密前完整一致）：
 
 ```json
 {
@@ -320,12 +338,45 @@ httpx.post("http://127.0.0.1:8080/v1/run", content=body, headers=headers)
     "process_rss_bytes": 67108864,
     "process_vms_bytes": 268435456
   },
-  "pool": { "pool_size": 4, "active_count": 0 },
-  "compile_cache": { "enabled": true, "entries": 0, "hits": 0, "misses": 0 }
+  "pool": {
+    "pool_size": 4,
+    "available_count": 4,
+    "total_count": 4,
+    "active_count": 0,
+    "borrow_count": 0,
+    "borrow_avg_wait_ms": 0,
+    "borrow_last_wait_ms": 0,
+    "borrow_max_wait_ms": 0,
+    "waiting_count": 0,
+    "emergency_count": 0,
+    "queue_timeout_count": 0,
+    "replaced_count": 0
+  },
+  "compile_cache": {
+    "enabled": true,
+    "entries": 0,
+    "total_bytes": 0,
+    "hits": 0,
+    "misses": 0
+  }
 }
 ```
 
-`pool` / `compile_cache` 与 `GET /v1/health` 同结构；`resources` 在非 Linux 上可能缺少内存字段。接收方先按入站相同算法校验三个头，再处理 JSON。
+加密只包一层信封，**不删减字段**；`pool` / `compile_cache` 与 `GET /v1/health` 同结构。无密钥无法读明文。
+
+Python 解密参考（非 SDK）：
+
+```python
+import base64, hashlib, json
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+def decrypt_heartbeat(secret: str, envelope: dict, timestamp_header: str) -> dict:
+    key = hashlib.sha256(b"spark-sandbox-heartbeat-aes256-v1\0" + secret.encode()).digest()
+    iv = base64.b64decode(envelope["iv"])
+    ct = base64.b64decode(envelope["ciphertext"])
+    pt = AESGCM(key).decrypt(iv, ct, timestamp_header.encode())
+    return json.loads(pt)
+```
 
 ### 接口一览
 
