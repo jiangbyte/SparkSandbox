@@ -347,6 +347,19 @@ class HeartbeatReporter:
                 await self.send_once()
             except asyncio.CancelledError:
                 raise
+            except httpx.HTTPError as exc:
+                # 连通性/超时属预期可恢复错误，避免每轮打满 traceback
+                logger.warning(
+                    "heartbeat POST to %s failed: %s: %s",
+                    self._url,
+                    type(exc).__name__,
+                    exc,
+                )
+                if "host.docker.internal" in self._url or "172.17.0.1" in self._url:
+                    logger.warning(
+                        "hint: ensure the receiver listens on 0.0.0.0 (not 127.0.0.1), "
+                        "and the container has --add-host=host.docker.internal:host-gateway"
+                    )
             except Exception:  # noqa: BLE001
                 logger.exception("heartbeat POST to %s failed", self._url)
             try:
