@@ -1,4 +1,4 @@
-"""HMAC-SHA256 请求签名工具（无 FastAPI 依赖，可供客户端与服务端共用）。
+"""HMAC-SHA256 请求签名工具（服务端验签与仓库内测试复用；非对外 SDK）。
 
 Copyright (c) 2026 SparkSandbox
 Author: Charlie

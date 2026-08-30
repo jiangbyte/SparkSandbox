@@ -1,4 +1,4 @@
-"""HTTP 客户端：同步与异步访问 SparkSandbox API。
+"""仓库内测 HTTP 辅助（同步/异步）；非对外交付的客户端 SDK。
 
 Copyright (c) 2026 SparkSandbox
 Author: Charlie

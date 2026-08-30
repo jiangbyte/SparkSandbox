@@ -7,7 +7,9 @@
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-0.110%2B-009688?logo=fastapi&logoColor=white)
 
-隔离执行用户代码的 HTTP 沙箱：编译 / 运行，返回 stdout、stderr、资源用量与执行状态；支持多测例、checker、interactive pipeline、文件仓与 SSE 流式输出。
+隔离执行用户代码的 **HTTP 服务**（非对外 SDK）：自行部署后，对接方用任意语言发 HTTP 完成编译/运行，并按需自行实现 HMAC 验签。返回 stdout、stderr、资源用量与执行状态；支持多测例、checker、interactive pipeline、文件仓与 SSE。
+
+**不提供对外客户端/SDK**；仓库内 Python 模块与脚本仅用于本仓库开发与测试。
 
 | 层 | 实现 | 职责 |
 |----|------|------|
@@ -162,8 +164,6 @@ export PYTHONPATH=.
 
 `dev.yaml` 关闭 `isolation.enable_namespaces` 与 `cgroup.enabled`，便于无特权开发；引擎仍可按语言安装 seccomp。也可用 `SPARK_SANDBOX_DISABLE_ISOLATION=1` 强制关隔离。
 
-内置客户端：`spark_sandbox.client.SparkSandboxClient`（同步 / 异步）。
-
 ## API
 
 完整传参 / 出参 / 配置见 **[`docs/api.md`](docs/api.md)**（含 Limits、`result_policy`、multipart、文件仓、SSE、exec）。  
@@ -250,38 +250,47 @@ export PYTHONPATH=.
 
 #### 调用示例
 
-```python
-import json
-import httpx
-from spark_sandbox.signing import sign_request, httpx_signing_hook
-from spark_sandbox.client import SparkSandboxClient
+对接方自行构造 HTTP 与验签（以下为参考实现，非官方 SDK）。
 
-secret = "your-secret"
-
-# 1) 手动加签（body 必须与发出字节一致）
-body = json.dumps({"language": "python3", "code": "print(1)"}).encode()
-headers = {"Content-Type": "application/json"}
-headers.update(sign_request(secret, method="POST", path="/v1/run", body=body))
-httpx.post("http://127.0.0.1:8080/v1/run", content=body, headers=headers)
-
-# 2) httpx hook：每个请求自动加签（含 GET /v1/files）
-with httpx.Client(
-    base_url="http://127.0.0.1:8080",
-    event_hooks={"request": [httpx_signing_hook(secret)]},
-) as c:
-    c.post("/v1/run", json={"language": "python3", "code": "print(1)"})
-    c.get("/v1/files")
-
-# 3) 内置客户端：传入 signing_secret 后自动加签
-with SparkSandboxClient("http://127.0.0.1:8080", signing_secret=secret) as cli:
-    cli.run(language="python3", code="print(1)")
-```
-
-`signing_enabled=false` 时，下面 curl **无需**验签头即可：
+`signing_enabled=false` 时无需验签头：
 
 ```bash
 curl -s http://127.0.0.1:8080/v1/run -H 'Content-Type: application/json' \
   -d '{"language":"python3","code":"print(input())","stdin":"hi"}'
+```
+
+`signing_enabled=true` 时自行加签（body 字节必须与发出去的完全一致）：
+
+```python
+import hashlib
+import hmac
+import json
+import time
+import uuid
+
+import httpx
+
+secret = "your-secret"
+body = json.dumps({"language": "python3", "code": "print(1)"}).encode()
+ts = str(int(time.time()))
+nonce = uuid.uuid4().hex
+canonical = "\n".join(
+    [
+        "POST",
+        "/v1/run",
+        ts,
+        nonce,
+        hashlib.sha256(body).hexdigest(),
+    ]
+)
+sig = hmac.new(secret.encode(), canonical.encode(), hashlib.sha256).hexdigest()
+headers = {
+    "Content-Type": "application/json",
+    "X-Spark-Timestamp": ts,
+    "X-Spark-Nonce": nonce,
+    "X-Spark-Signature": sig,
+}
+httpx.post("http://127.0.0.1:8080/v1/run", content=body, headers=headers)
 ```
 
 ### 接口一览
@@ -387,7 +396,7 @@ PYTHONPATH=. .venv/bin/python scripts/bench_http.py \
 ```
 configs/           服务与语言 YAML
 include/ src/      C++ 引擎、seccomp profiles
-spark_sandbox/     server / orchestrator / engine / client
+spark_sandbox/     HTTP 服务编排（开发/测试用辅助模块不对外提供 SDK）
 scripts/           Dockerfile.base|server、e2e、smoke、bench
 tests/             pytest 与能力 / 安全套件
 docs/api.md        HTTP API 完整说明（传参 / 出参 / 配置）

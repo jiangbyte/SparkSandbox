@@ -1,6 +1,7 @@
 # SparkSandbox HTTP API
 
-隔离代码执行服务的 HTTP 接口说明：传参、出参、状态码与服务配置。  
+独立部署的 **HTTP 执行服务**接口说明：传参、出参、状态码与服务配置。  
+对接方用任意语言自行发 HTTP；开启验签时须**自行实现** HMAC（本仓库不提供对外客户端/SDK）。  
 返回编译/运行状态、stdout/stderr、资源用量以及进程的原始 `exit_code`（含 checker / interactor）。
 
 - 协议：HTTP/1.1，JSON（`application/json`）或 multipart
@@ -640,19 +641,41 @@ curl -s http://127.0.0.1:8080/v1/run \
 
 ---
 
-## 17. 客户端
+## 17. 对接说明
+
+本项目是**单独的 HTTP 服务**：部署后只暴露 REST/SSE，**不对外提供客户端库**。  
+业务侧需自行：
+
+1. 按本文档构造 JSON / multipart 请求；
+2. 若 `signing_enabled=true`，按 §1 自行计算 HMAC 并附加三个 `X-Spark-*` 头；
+3. 解析响应中的 `status`、stdout/stderr、`compile`/`run`、资源字段等。
+
+参考实现（任意语言均可照此移植）：
 
 ```python
-from spark_sandbox.client import SparkSandboxClient
+import hashlib
+import hmac
+import json
+import time
+import uuid
 
-# 关验签
-with SparkSandboxClient("http://127.0.0.1:8080") as c:
-    print(c.run(language="python3", code="print(1)"))
+import httpx
 
-# 开验签（服务端 signing_enabled=true）
-with SparkSandboxClient("http://127.0.0.1:8080", signing_secret="your-secret") as c:
-    print(c.run(language="python3", code="print(1)"))
+secret = "your-secret"
+body = json.dumps({"language": "python3", "code": "print(1)"}).encode()
+ts, nonce = str(int(time.time())), uuid.uuid4().hex
+canonical = "\n".join(["POST", "/v1/run", ts, nonce, hashlib.sha256(body).hexdigest()])
+sig = hmac.new(secret.encode(), canonical.encode(), hashlib.sha256).hexdigest()
+httpx.post(
+    "http://127.0.0.1:8080/v1/run",
+    content=body,
+    headers={
+        "Content-Type": "application/json",
+        "X-Spark-Timestamp": ts,
+        "X-Spark-Nonce": nonce,
+        "X-Spark-Signature": sig,
+    },
+)
 ```
 
-同步 / 异步类：`SparkSandboxClient` / `AsyncSparkSandboxClient`。  
-底层加签：`spark_sandbox.signing.sign_request` / `httpx_signing_hook`。
+关验签时去掉三个 `X-Spark-*` 头即可。仓库内 `spark_sandbox.client` / `signing` 仅供本仓库测试，**不是对外交付物**。
