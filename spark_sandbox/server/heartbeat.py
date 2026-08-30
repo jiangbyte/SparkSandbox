@@ -8,7 +8,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
+import platform
+import socket
 import time
+from pathlib import Path
 from typing import Any, Callable
 
 import httpx
@@ -22,6 +26,146 @@ HEARTBEAT_TIMEOUT_S = 5.0
 MIN_INTERVAL_S = 5.0
 
 
+def _safe_call(fn: Callable[[], dict[str, Any]], label: str) -> dict[str, Any]:
+    try:
+        return dict(fn() or {})
+    except Exception:  # noqa: BLE001 — 心跳不能因统计失败中断
+        logger.exception("heartbeat: %s failed", label)
+        return {}
+
+
+def collect_node_info() -> dict[str, Any]:
+    """主机名、平台、本机 IP 等节点信息。"""
+    hostname = socket.gethostname()
+    ips = _collect_ipv4s(hostname)
+    primary = _guess_primary_ipv4()
+    if primary and primary not in ips:
+        ips.append(primary)
+    return {
+        "hostname": hostname,
+        "pid": os.getpid(),
+        "platform": platform.system(),
+        "platform_release": platform.release(),
+        "arch": platform.machine(),
+        "python": platform.python_version(),
+        "ips": ips,
+        "primary_ip": primary or (ips[0] if ips else ""),
+    }
+
+
+def _collect_ipv4s(hostname: str) -> list[str]:
+    found: list[str] = []
+    try:
+        for info in socket.getaddrinfo(hostname, None, family=socket.AF_INET):
+            ip = info[4][0]
+            if ip and not ip.startswith("127."):
+                found.append(ip)
+    except OSError:
+        pass
+    # 去重且保持稳定顺序
+    return list(dict.fromkeys(found))
+
+
+def _guess_primary_ipv4() -> str:
+    """通过 UDP connect 推断默认出站网卡 IPv4（不实际发包）。"""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.connect(("8.8.8.8", 80))
+            ip = sock.getsockname()[0]
+            if ip and not ip.startswith("127."):
+                return ip
+    except OSError:
+        pass
+    return ""
+
+
+def collect_resources() -> dict[str, Any]:
+    """当前节点 CPU / 内存 / 本进程资源（尽量用 stdlib，失败则省略字段）。"""
+    out: dict[str, Any] = {
+        "cpu_count": os.cpu_count() or 0,
+    }
+    try:
+        load1, load5, load15 = os.getloadavg()
+        out["load_avg_1m"] = round(load1, 3)
+        out["load_avg_5m"] = round(load5, 3)
+        out["load_avg_15m"] = round(load15, 3)
+    except (AttributeError, OSError):
+        pass
+
+    mem = _read_meminfo()
+    if mem:
+        total = mem.get("MemTotal")
+        available = mem.get("MemAvailable")
+        if total is not None:
+            out["memory_total_bytes"] = total
+        if available is not None:
+            out["memory_available_bytes"] = available
+        if total is not None and available is not None:
+            used = max(0, total - available)
+            out["memory_used_bytes"] = used
+            out["memory_used_percent"] = round(used * 100.0 / total, 2) if total else 0.0
+
+    proc = _read_process_memory()
+    out.update(proc)
+    return out
+
+
+def _read_meminfo() -> dict[str, int]:
+    """解析 /proc/meminfo（Linux / 容器）；单位转为字节。"""
+    path = Path("/proc/meminfo")
+    if not path.is_file():
+        return {}
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return {}
+    result: dict[str, int] = {}
+    for line in text.splitlines():
+        if ":" not in line:
+            continue
+        key, raw = line.split(":", 1)
+        parts = raw.strip().split()
+        if not parts:
+            continue
+        try:
+            value = int(parts[0])
+        except ValueError:
+            continue
+        # 通常为 kB
+        if len(parts) > 1 and parts[1].lower() == "kb":
+            value *= 1024
+        result[key] = value
+    return result
+
+
+def _read_process_memory() -> dict[str, int]:
+    """本进程 RSS / VmSize（Linux /proc/self/status）。"""
+    path = Path("/proc/self/status")
+    if not path.is_file():
+        return {}
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return {}
+    out: dict[str, int] = {}
+    for line in text.splitlines():
+        if line.startswith("VmRSS:"):
+            parts = line.split()
+            if len(parts) >= 2:
+                try:
+                    out["process_rss_bytes"] = int(parts[1]) * 1024
+                except ValueError:
+                    pass
+        elif line.startswith("VmSize:"):
+            parts = line.split()
+            if len(parts) >= 2:
+                try:
+                    out["process_vms_bytes"] = int(parts[1]) * 1024
+                except ValueError:
+                    pass
+    return out
+
+
 class HeartbeatReporter:
     """后台循环向 ``heartbeat_url`` 发送加签心跳。"""
 
@@ -32,14 +176,24 @@ class HeartbeatReporter:
         secret: str,
         interval_seconds: float,
         started_at: float,
+        listen_host: str = "",
+        listen_port: int = 0,
+        max_concurrency: int = 0,
+        worker_pool_size: int = 0,
         pool_stats: Callable[[], dict[str, Any]] | None = None,
+        compile_cache_stats: Callable[[], dict[str, Any]] | None = None,
         client: httpx.AsyncClient | None = None,
     ) -> None:
         self._url = url.strip()
         self._secret = secret
         self._interval = max(MIN_INTERVAL_S, float(interval_seconds))
         self._started_at = float(started_at)
+        self._listen_host = listen_host
+        self._listen_port = int(listen_port)
+        self._max_concurrency = int(max_concurrency)
+        self._worker_pool_size = int(worker_pool_size)
         self._pool_stats = pool_stats
+        self._compile_cache_stats = compile_cache_stats
         self._client = client
         self._owns_client = client is None
         self._task: asyncio.Task[None] | None = None
@@ -67,21 +221,44 @@ class HeartbeatReporter:
             self._client = None
 
     def build_payload(self) -> dict[str, Any]:
-        """构造心跳 JSON 体。"""
-        pool: dict[str, Any] = {}
-        if self._pool_stats is not None:
-            try:
-                pool = dict(self._pool_stats() or {})
-            except Exception:  # noqa: BLE001 — 心跳不能因统计失败中断
-                logger.exception("heartbeat: pool.stats() failed")
-                pool = {}
+        """构造心跳 JSON 体（含节点信息与资源）。"""
+        now = time.time()
+        pool = _safe_call(self._pool_stats, "pool.stats()") if self._pool_stats else {}
+        compile_cache = (
+            _safe_call(self._compile_cache_stats, "compile_cache.stats()")
+            if self._compile_cache_stats
+            else {}
+        )
+        try:
+            node = collect_node_info()
+        except Exception:  # noqa: BLE001
+            logger.exception("heartbeat: collect_node_info failed")
+            node = {}
+        try:
+            resources = collect_resources()
+        except Exception:  # noqa: BLE001
+            logger.exception("heartbeat: collect_resources failed")
+            resources = {}
+
         return {
             "service": "SparkSandbox",
             "version": __version__,
             "status": "ok",
             "started_at": self._started_at,
-            "sent_at": time.time(),
+            "sent_at": now,
+            "uptime_seconds": round(max(0.0, now - self._started_at), 3),
+            "node": node,
+            "listen": {
+                "host": self._listen_host,
+                "port": self._listen_port,
+            },
+            "capacity": {
+                "max_concurrency": self._max_concurrency,
+                "worker_pool_size": self._worker_pool_size,
+            },
+            "resources": resources,
             "pool": pool,
+            "compile_cache": compile_cache,
         }
 
     async def send_once(self) -> None:

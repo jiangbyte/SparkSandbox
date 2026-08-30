@@ -52,7 +52,19 @@ Canonical（`\n` 分隔，仅两行）：
 | `heartbeat_url` | `SPARK_SANDBOX_HEARTBEAT_URL` | `""` |
 | `heartbeat_interval_seconds` | `SPARK_SANDBOX_HEARTBEAT_INTERVAL_SECONDS` | `30`（最小 5） |
 
-Body 字段：`service`、`version`、`status`、`started_at`、`sent_at`、`pool`（同 `/v1/health` 的 pool）。单次超时 5s，失败仅日志，下一轮继续。接收方验签方式与入站相同。
+Body 主要字段：
+
+| 字段 | 说明 |
+|------|------|
+| `service` / `version` / `status` | 服务标识 |
+| `started_at` / `sent_at` / `uptime_seconds` | 启动与上报时间 |
+| `node` | 主机名、pid、平台、arch、python、`ips` / `primary_ip` |
+| `listen` | 配置的监听 `host` / `port` |
+| `capacity` | `max_concurrency`、`worker_pool_size` |
+| `resources` | CPU 核数、loadavg、内存与本进程 RSS/VMS（Linux `/proc`） |
+| `pool` / `compile_cache` | 同 `/v1/health` |
+
+单次超时 5s，失败仅日志，下一轮继续。接收方验签方式与入站相同。
 
 ---
 

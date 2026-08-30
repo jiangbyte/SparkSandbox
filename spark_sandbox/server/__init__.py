@@ -61,7 +61,12 @@ def create_app(config: ServerConfig | None = None) -> FastAPI:
                 secret=cfg.signing_secret,
                 interval_seconds=cfg.heartbeat_interval_seconds,
                 started_at=app.state.started_at,
+                listen_host=cfg.host,
+                listen_port=cfg.port,
+                max_concurrency=cfg.max_concurrency,
+                worker_pool_size=cfg.worker_pool_size,
                 pool_stats=lambda: orch.pool.stats(),
+                compile_cache_stats=lambda: orch.compile_cache.stats(),
             )
             reporter.start()
             logger.info(

@@ -7,6 +7,7 @@ import hashlib
 import hmac
 import json
 import sys
+import time
 from pathlib import Path
 
 import httpx
@@ -70,7 +71,15 @@ def test_send_once_posts_signed_json():
     assert data["status"] == "ok"
     assert data["started_at"] == 1_710_000_000.0
     assert isinstance(data["sent_at"], float)
+    assert data["uptime_seconds"] >= 0
     assert data["pool"] == {"pool_size": 2, "active_count": 0}
+    assert "hostname" in data["node"]
+    assert "pid" in data["node"]
+    assert "ips" in data["node"]
+    assert "cpu_count" in data["resources"]
+    assert data["listen"] == {"host": "", "port": 0}
+    assert data["capacity"] == {"max_concurrency": 0, "worker_pool_size": 0}
+    assert data["compile_cache"] == {}
 
 
 def test_send_once_without_pool_stats():
@@ -183,3 +192,37 @@ def test_heartbeat_config_from_yaml_and_env(monkeypatch, tmp_path: Path):
 
 def test_min_interval_constant():
     assert MIN_INTERVAL_S == 5.0
+
+
+def test_build_payload_includes_listen_and_capacity():
+    reporter = HeartbeatReporter(
+        url="http://example/hb",
+        secret=SECRET,
+        interval_seconds=30,
+        started_at=time.time() - 10,
+        listen_host="0.0.0.0",
+        listen_port=8080,
+        max_concurrency=8,
+        worker_pool_size=4,
+        pool_stats=lambda: {"pool_size": 4},
+        compile_cache_stats=lambda: {"hits": 1, "misses": 2},
+    )
+    data = reporter.build_payload()
+    assert data["listen"] == {"host": "0.0.0.0", "port": 8080}
+    assert data["capacity"] == {"max_concurrency": 8, "worker_pool_size": 4}
+    assert data["pool"] == {"pool_size": 4}
+    assert data["compile_cache"] == {"hits": 1, "misses": 2}
+    assert data["uptime_seconds"] >= 9
+    assert isinstance(data["node"]["hostname"], str)
+    assert data["resources"]["cpu_count"] >= 0
+
+
+def test_collect_node_and_resources_helpers():
+    from spark_sandbox.server.heartbeat import collect_node_info, collect_resources
+
+    node = collect_node_info()
+    assert node["hostname"]
+    assert isinstance(node["ips"], list)
+    assert "primary_ip" in node
+    resources = collect_resources()
+    assert "cpu_count" in resources

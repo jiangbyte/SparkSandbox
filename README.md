@@ -295,11 +295,37 @@ httpx.post("http://127.0.0.1:8080/v1/run", content=body, headers=headers)
   "status": "ok",
   "started_at": 1710000000.0,
   "sent_at": 1710000030.0,
-  "pool": { "pool_size": 4, "active_count": 0 }
+  "uptime_seconds": 30.0,
+  "node": {
+    "hostname": "sandbox-1",
+    "pid": 1,
+    "platform": "Linux",
+    "platform_release": "6.1.0",
+    "arch": "x86_64",
+    "python": "3.11.2",
+    "ips": ["172.17.0.2"],
+    "primary_ip": "172.17.0.2"
+  },
+  "listen": { "host": "0.0.0.0", "port": 8080 },
+  "capacity": { "max_concurrency": 8, "worker_pool_size": 4 },
+  "resources": {
+    "cpu_count": 4,
+    "load_avg_1m": 0.12,
+    "load_avg_5m": 0.08,
+    "load_avg_15m": 0.05,
+    "memory_total_bytes": 8589934592,
+    "memory_available_bytes": 4294967296,
+    "memory_used_bytes": 4294967296,
+    "memory_used_percent": 50.0,
+    "process_rss_bytes": 67108864,
+    "process_vms_bytes": 268435456
+  },
+  "pool": { "pool_size": 4, "active_count": 0 },
+  "compile_cache": { "enabled": true, "entries": 0, "hits": 0, "misses": 0 }
 }
 ```
 
-`pool` 与 `GET /v1/health` 中的池统计同结构。接收方先按入站相同算法校验三个头，再处理 JSON。
+`pool` / `compile_cache` 与 `GET /v1/health` 同结构；`resources` 在非 Linux 上可能缺少内存字段。接收方先按入站相同算法校验三个头，再处理 JSON。
 
 ### 接口一览
 
