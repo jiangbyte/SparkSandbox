@@ -1,6 +1,6 @@
 """HTTP API 的 Pydantic 请求/响应模型。
 
-沙箱只负责执行并返回结果；输出正确性由业务层判定。
+沙箱负责隔离执行并返回状态、输出与资源用量。
 
 Copyright (c) 2026 SparkSandbox
 Author: Charlie

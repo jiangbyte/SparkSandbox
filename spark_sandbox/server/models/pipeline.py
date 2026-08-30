@@ -24,7 +24,7 @@ ResultPolicy = Literal["inline", "file_id", "summary", "auto"]
 
 
 class RunPipelineRequest(BaseModel):
-    """``/v1/run_pipeline``：checker 或 interactive 编排（只运行）。"""
+    """``/v1/run_pipeline``：checker 或 interactive 编排。"""
 
     mode: PipelineMode = "checker"
     language: str

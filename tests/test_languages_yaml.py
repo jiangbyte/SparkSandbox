@@ -48,10 +48,12 @@ def test_sql_entries_use_sql_client_and_placeholders():
     assert "sql_client" in KNOWN_SECCOMP_PROFILES
 
 
-def test_rust_reuses_c_cpp_seccomp():
+def test_rust_uses_general_seccomp():
     catalog = load_languages(enabled=["rust"])
-    assert catalog.get("rust").run.seccomp == "c_cpp"
+    assert catalog.get("rust").run.seccomp == "general"
     assert catalog.get("rust").compile is not None
+    assert catalog.get("rust").compile.limits is not None
+    assert catalog.get("rust").compile.limits.output_bytes >= 64 * 1024 * 1024
 
 
 def test_unknown_seccomp_rejected(tmp_path: Path):

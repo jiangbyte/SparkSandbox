@@ -54,11 +54,11 @@ def http() -> Iterator[Any]:
     if remote:
         import httpx
 
-        token = os.environ.get("SPARK_SANDBOX_AUTH_TOKEN") or None
-        headers = {}
-        if token:
-            headers["Authorization"] = f"Bearer {token}"
-        with httpx.Client(base_url=remote, headers=headers, timeout=180.0) as client:
+        from spark_sandbox.signing import httpx_signing_hook
+
+        secret = (os.environ.get("SPARK_SANDBOX_SIGNING_SECRET") or "").strip()
+        event_hooks = {"request": [httpx_signing_hook(secret)]} if secret else {}
+        with httpx.Client(base_url=remote, timeout=180.0, event_hooks=event_hooks) as client:
             for _ in range(60):
                 try:
                     r = client.get("/v1/health")

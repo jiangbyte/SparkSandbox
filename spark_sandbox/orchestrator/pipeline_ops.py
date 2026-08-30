@@ -40,7 +40,7 @@ class PipelineOps:
         interactor: dict[str, Any] | None = None,
         variables: dict[str, str] | None = None,
     ) -> dict[str, Any]:
-        """checker 或 interactive 编排：只运行，不解释对错。"""
+        """checker 或 interactive 编排：运行用户程序与 checker/interactor，返回两侧结果。"""
         if mode == "checker":
             if not checker:
                 raise SandboxError("checker mode requires checker spec")

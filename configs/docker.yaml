@@ -6,7 +6,9 @@
 # ----- HTTP：容器内需对外暴露 -----
 host: "0.0.0.0"            # 监听所有网卡
 port: 8080
-auth_token: ""             # 生产环境请设置强 token，或用 SPARK_SANDBOX_AUTH_TOKEN
+signing_enabled: false     # 生产请改为 true，并用 SPARK_SANDBOX_SIGNING_SECRET 注入密钥
+signing_secret: ""
+auth_skew_seconds: 300
 
 # ----- 并发 -----
 max_concurrency: 8         # HTTP 准入；与池对齐，避免过多空等线程

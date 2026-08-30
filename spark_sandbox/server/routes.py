@@ -1,6 +1,6 @@
 """HTTP 路由：健康检查、执行、pipeline、流式与文件仓接口。
 
-沙箱只返回执行结果，不做答案比对。
+沙箱返回执行结果与原始 exit_code。
 
 Copyright (c) 2026 SparkSandbox
 Author: Charlie
@@ -14,7 +14,7 @@ import queue
 import time
 from typing import Any
 
-from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import StreamingResponse
 
 from spark_sandbox import __version__
@@ -31,6 +31,7 @@ from spark_sandbox.orchestrator.helpers import (
     merge_upload_files_into_run,
     parse_json_or_multipart,
 )
+from spark_sandbox.server.auth import verify_auth
 from spark_sandbox.server.models import (
     ExecRequest,
     ExecResponse,
@@ -56,20 +57,6 @@ def get_orchestrator(request: Request) -> Orchestrator:
     if orch is None:
         raise HTTPException(status_code=503, detail="orchestrator not ready")
     return orch
-
-
-def verify_auth(
-    request: Request,
-    authorization: str | None = Header(default=None),
-) -> None:
-    """校验 Bearer Token；未配置 token 时跳过鉴权。"""
-    token = getattr(request.app.state, "auth_token", "") or ""
-    if not token:
-        return
-    if not authorization or not authorization.startswith("Bearer "):
-        raise HTTPException(status_code=401, detail="missing bearer token")
-    if authorization.removeprefix("Bearer ").strip() != token:
-        raise HTTPException(status_code=401, detail="invalid token")
 
 
 @router.get("/health")
@@ -192,7 +179,7 @@ def _cases_kwargs(body: RunCasesRequest | RunPipelineRequest) -> dict[str, Any]:
 
 @router.post("/run_cases", response_model=RunCasesResponse, dependencies=[Depends(verify_auth)])
 async def run_cases(request: Request, orch: Orchestrator = Depends(get_orchestrator)) -> dict[str, Any]:
-    """多测例执行：对多组输入分别运行并返回结果；可选 checker（只运行）。"""
+    """多测例执行：对多组输入分别运行并返回结果；可选挂 checker。"""
     body: RunCasesRequest = await parse_json_or_multipart(request, RunCasesRequest)
     try:
         return await orch.run_limited(orch.run_cases_sync, **_cases_kwargs(body))
@@ -225,7 +212,7 @@ async def run_cases_batch(
 
 @router.post("/run_pipeline", response_model=RunPipelineResponse, dependencies=[Depends(verify_auth)])
 async def run_pipeline(request: Request, orch: Orchestrator = Depends(get_orchestrator)) -> dict[str, Any]:
-    """特判/交互编排：只运行用户程序与 checker/interactor。"""
+    """特判/交互编排：运行用户程序与 checker/interactor 并返回两侧结果。"""
     body: RunPipelineRequest = await parse_json_or_multipart(request, RunPipelineRequest)
     try:
         return await orch.run_limited(

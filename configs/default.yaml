@@ -9,8 +9,11 @@
 host: "127.0.0.1"
 # 监听端口
 port: 8080
-# Bearer Token；空字符串表示不鉴权。也可用环境变量 SPARK_SANDBOX_AUTH_TOKEN
-auth_token: ""
+# HMAC 请求验签（见 README）。false=不校验；true 时必须配置 signing_secret
+signing_enabled: false
+signing_secret: ""
+# 时间戳允许偏差（秒）
+auth_skew_seconds: 300
 
 # ----- 并发与 worker 池 -----
 # HTTP 请求准入并发上限（asyncio 信号量）。会与 worker_pool_size 对齐，过大只会空等

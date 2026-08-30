@@ -48,7 +48,7 @@
 ### 添加语言
 
 1. 在 `languages.yaml` 增加条目，`compile.seccomp` / `run.seccomp` 填已注册名。
-2. 不够则按 [`docs/seccomp.md`](docs/seccomp.md) 在 `src/seccomp/profiles/` 注册新族并重编引擎。
+2. 不够则在 `src/seccomp/profiles/` 注册新族并重编引擎（已注册名见上；YAML 只能引用已注册名）。
 3. 把 KEY 写入目标配置的 `enabled_languages`；主机或 base 镜像安装对应工具链。
 
 远程 SQL 语言设 `isolate_network: false`；连接用请求体 `variables`：`db_host` `db_port` `db_user` `db_password` `db_name`。
@@ -98,28 +98,148 @@ export PYTHONPATH=.
 
 ## API
 
-约定：**仅 GET / POST**（删除文件用 `POST /v1/files/delete`）。配置了 `auth_token` 或 `SPARK_SANDBOX_AUTH_TOKEN` 时，**写接口**需 `Authorization: Bearer <token>`；`/health` `/version` `/languages` `/metrics` 不鉴权。
+完整传参 / 出参 / 配置见 **[`docs/api.md`](docs/api.md)**（含 Limits、`result_policy`、multipart、文件仓、SSE、exec）。  
+下面为速查；约定：**仅 GET / POST**（删除用 `POST /v1/files/delete`）。
 
-| 方法 | 路径 | 作用 |
+### 请求验签（可选，可开关）
+
+由配置控制，与静态 token / Bearer **无关**：
+
+| 配置 / 环境变量 | 默认 | 含义 |
+|-----------------|------|------|
+| `signing_enabled` / `SPARK_SANDBOX_SIGNING_ENABLED` | `false` | 是否强制验签 |
+| `signing_secret` / `SPARK_SANDBOX_SIGNING_SECRET` | `""` | HMAC 密钥；**开启时必填**，否则进程拒绝启动 |
+| `auth_skew_seconds` / `SPARK_SANDBOX_AUTH_SKEW_SECONDS` | `300` | `X-Spark-Timestamp` 允许与服务器时钟偏差（秒） |
+
+| `signing_enabled` | 行为 |
+|-------------------|------|
+| `false` | **所有接口都不验签**（即使配了 `signing_secret` 也不校验） |
+| `true` | 下表「须验签」的接口必须带齐合法签名头，否则 **401**；「公开」接口仍可不带 |
+
+#### 开启后：哪些请求必须带验签
+
+**须验签**（缺头 / 签名错误 / 时间戳超窗 / nonce 重放 → 401）：
+
+| 方法 | 路径 | 说明 |
 |------|------|------|
-| GET | `/v1/health` | 健康；含 `pool`、`compile_cache` 统计 |
-| GET | `/v1/version` | `name` + `version` |
-| GET | `/v1/languages` | `keys` + 公开元数据 |
-| GET | `/v1/metrics` | Prometheus 文本（`enable_metrics=false` 时 404） |
-| POST | `/v1/run` | 单次编译运行（字段 `code`） |
-| POST | `/v1/run/stream` | SSE 流式（见下） |
-| POST | `/v1/run_cases` | 多测例（字段 `source`；可选 `checker`） |
-| POST | `/v1/run_cases/batch` | `submissions[]` 提交级有界并行 |
-| POST | `/v1/run_pipeline` | `mode=checker` \| `interactive` |
-| POST | `/v1/exec` | 底层顺序执行多条命令 |
-| GET | `/v1/files` | 文件仓元数据列表 |
+| POST | `/v1/run` | 单次编译运行 |
+| POST | `/v1/run/stream` | SSE 流式运行 |
+| POST | `/v1/run_cases` | 多测例 |
+| POST | `/v1/run_cases/batch` | 批量多测例 |
+| POST | `/v1/run_pipeline` | checker / interactive |
+| POST | `/v1/exec` | 底层命令序列 |
+| GET | `/v1/files` | 文件仓列表（GET 也要签，body 按空字节哈希） |
 | POST | `/v1/files` | 单文件上传 |
 | POST | `/v1/files/batch` | 批量上传 |
-| POST | `/v1/files/bundle` | 测例包 zip/tar → 解包入库 |
-| GET | `/v1/files/{file_id}` | 下载 |
-| POST | `/v1/files/delete` | 删除（body: `file_id`） |
+| POST | `/v1/files/bundle` | 测例包上传 |
+| GET | `/v1/files/{file_id}` | 下载（路径含 `file_id`，按实际 PATH 签名） |
+| POST | `/v1/files/delete` | 删除 |
 
-多数执行接口支持 JSON 或 **multipart**（表单字段 `payload` = JSON + 文件字段）。
+**公开、不要求验签**（开启验签后也可裸调）：
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/` | 服务名 / 文档入口 |
+| GET | `/v1/health` | 健康与池统计 |
+| GET | `/v1/version` | 版本 |
+| GET | `/v1/languages` | 已启用语言 |
+| GET | `/v1/metrics` | Prometheus（`enable_metrics=false` 时 404） |
+
+根因：上述受保护路由均挂了 `Depends(verify_auth)`；公开路由未挂。
+
+#### 签名头与算法
+
+每次**须验签**的请求都要带：
+
+| Header | 含义 |
+|--------|------|
+| `X-Spark-Timestamp` | Unix 秒（UTC）；须在 `auth_skew_seconds` 内 |
+| `X-Spark-Nonce` | 一次性随机串（建议 UUID）；同一 nonce 在 TTL 内不可复用 |
+| `X-Spark-Signature` | `hex(HMAC-SHA256(signing_secret, canonical))`（小写 hex） |
+
+**Canonical string**（行之间为单个 `\n`，无尾部多余换行）：
+
+```
+{METHOD}
+{PATH}
+{timestamp}
+{nonce}
+{hex(sha256(raw_body))}
+```
+
+规则：
+
+- `METHOD`：大写，如 `GET` / `POST`
+- `PATH`：不含 query，如 `/v1/run`、`/v1/files/abc-uuid`（与实际请求路径一致）
+- `timestamp` / `nonce`：与请求头字符串完全一致
+- `raw_body`：HTTP **原始 body 字节**
+  - JSON：对发出的 JSON 字节哈希（不要先 parse 再序列化，避免空格差异）
+  - **multipart**：对**整包** multipart 原始字节哈希（含 boundary）
+  - **无 body 的 GET**：对空字节 `b""` 做 sha256
+- 若 URL 带 query：在上述五行后再追加一行「按 key 排序后的 query」（`application/x-www-form-urlencoded` 风格）；当前公开 API 基本无 query
+
+`Authorization` 等头**不参与、也不替代**验签；仅带 Bearer 仍会 401。
+
+#### 调用示例
+
+```python
+import json
+import httpx
+from spark_sandbox.signing import sign_request, httpx_signing_hook
+from spark_sandbox.client import SparkSandboxClient
+
+secret = "your-secret"
+
+# 1) 手动加签（body 必须与发出字节一致）
+body = json.dumps({"language": "python3", "code": "print(1)"}).encode()
+headers = {"Content-Type": "application/json"}
+headers.update(sign_request(secret, method="POST", path="/v1/run", body=body))
+httpx.post("http://127.0.0.1:8080/v1/run", content=body, headers=headers)
+
+# 2) httpx hook：每个请求自动加签（含 GET /v1/files）
+with httpx.Client(
+    base_url="http://127.0.0.1:8080",
+    event_hooks={"request": [httpx_signing_hook(secret)]},
+) as c:
+    c.post("/v1/run", json={"language": "python3", "code": "print(1)"})
+    c.get("/v1/files")
+
+# 3) 内置客户端：传入 signing_secret 后自动加签
+with SparkSandboxClient("http://127.0.0.1:8080", signing_secret=secret) as cli:
+    cli.run(language="python3", code="print(1)")
+```
+
+`signing_enabled=false` 时，下面 curl **无需**验签头即可：
+
+```bash
+curl -s http://127.0.0.1:8080/v1/run -H 'Content-Type: application/json' \
+  -d '{"language":"python3","code":"print(input())","stdin":"hi"}'
+```
+
+### 接口一览
+
+表中「验签」列：仅在 `signing_enabled=true` 时生效。
+
+| 方法 | 路径 | 验签 | 作用 |
+|------|------|------|------|
+| GET | `/v1/health` | 否 | 健康；含 `pool`、`compile_cache` 统计 |
+| GET | `/v1/version` | 否 | `name` + `version` |
+| GET | `/v1/languages` | 否 | `keys` + 公开元数据 |
+| GET | `/v1/metrics` | 否 | Prometheus 文本（`enable_metrics=false` 时 404） |
+| POST | `/v1/run` | **是** | 单次编译运行（字段 `code`） |
+| POST | `/v1/run/stream` | **是** | SSE 流式（见下） |
+| POST | `/v1/run_cases` | **是** | 多测例（字段 `source`；可选 `checker`） |
+| POST | `/v1/run_cases/batch` | **是** | `submissions[]` 提交级有界并行 |
+| POST | `/v1/run_pipeline` | **是** | `mode=checker` \| `interactive` |
+| POST | `/v1/exec` | **是** | 底层顺序执行多条命令 |
+| GET | `/v1/files` | **是** | 文件仓元数据列表 |
+| POST | `/v1/files` | **是** | 单文件上传 |
+| POST | `/v1/files/batch` | **是** | 批量上传 |
+| POST | `/v1/files/bundle` | **是** | 测例包 zip/tar → 解包入库 |
+| GET | `/v1/files/{file_id}` | **是** | 下载 |
+| POST | `/v1/files/delete` | **是** | 删除（body: `file_id`） |
+
+多数执行接口支持 JSON 或 **multipart**（表单字段 `payload` = JSON + 文件字段）；multipart 时签名覆盖**整包 raw body**。
 
 ### `/v1/run`
 
@@ -159,7 +279,9 @@ curl -s http://127.0.0.1:8080/v1/run -H 'Content-Type: application/json' \
 | `SPARK_SANDBOX_CONFIG` | 服务 YAML 路径 |
 | `SPARK_SANDBOX_BINARY` | 引擎二进制 |
 | `SPARK_SANDBOX_HOST` / `SPARK_SANDBOX_PORT` | 监听地址 |
-| `SPARK_SANDBOX_AUTH_TOKEN` | Bearer token |
+| `SPARK_SANDBOX_SIGNING_ENABLED` | 是否强制 HMAC 验签 |
+| `SPARK_SANDBOX_SIGNING_SECRET` | HMAC 密钥 |
+| `SPARK_SANDBOX_AUTH_SKEW_SECONDS` | 验签时间戳偏差（秒） |
 | `SPARK_SANDBOX_DISABLE_ISOLATION` | `1` 关 namespaces + cgroup |
 | `SPARK_SANDBOX_MAX_CONCURRENCY` | HTTP 准入并发 |
 | `SPARK_SANDBOX_WORKER_POOL_SIZE` | 常驻 worker 数 |
@@ -200,7 +322,7 @@ include/ src/      C++ 引擎、seccomp profiles
 spark_sandbox/     server / orchestrator / engine / client
 scripts/           Dockerfile.base|server、e2e、smoke、bench
 tests/             pytest 与能力 / 安全套件
-docs/seccomp.md    seccomp 组织说明
+docs/api.md        HTTP API 完整说明（传参 / 出参 / 配置）
 ```
 
 ## License

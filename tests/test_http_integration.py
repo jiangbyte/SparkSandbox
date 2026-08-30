@@ -62,7 +62,7 @@ def main() -> int:
             assert rbody["status"] == "succeeded", rbody
             assert "hi" in rbody["stdout"]
 
-            # 多测例只执行并返回 stdout，业务层自行比对
+            # 多测例执行并返回 stdout
             cases = client.post(
                 "/v1/run_cases",
                 json={

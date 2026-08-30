@@ -69,12 +69,14 @@ CASES: list[tuple[str, str, str, str]] = [
 
 def main() -> int:
     base = (os.environ.get("SPARK_SANDBOX_BASE_URL") or "http://127.0.0.1:8080").rstrip("/")
-    token = os.environ.get("SPARK_SANDBOX_AUTH_TOKEN") or ""
-    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    secret = (os.environ.get("SPARK_SANDBOX_SIGNING_SECRET") or "").strip()
+    from spark_sandbox.signing import httpx_signing_hook
+
+    event_hooks = {"request": [httpx_signing_hook(secret)]} if secret else {}
     ok = 0
     fail = 0
     skip = 0
-    with httpx.Client(base_url=base, headers=headers, timeout=180.0) as client:
+    with httpx.Client(base_url=base, timeout=180.0, event_hooks=event_hooks) as client:
         health = client.get("/v1/health")
         if health.status_code != 200:
             print(f"health failed: {health.status_code} {health.text}", file=sys.stderr)

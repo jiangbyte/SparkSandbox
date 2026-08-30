@@ -10,6 +10,8 @@ from typing import Any
 
 import httpx
 
+from spark_sandbox.signing import httpx_signing_hook
+
 
 class SparkSandboxClient:
     """同步 HTTP 客户端：健康检查、语言列表、执行与文件接口。"""
@@ -18,14 +20,19 @@ class SparkSandboxClient:
         self,
         base_url: str = "http://127.0.0.1:8080",
         *,
-        token: str | None = None,
+        signing_secret: str | None = None,
         timeout: float = 120.0,
     ) -> None:
         self.base_url = base_url.rstrip("/")
-        headers = {}
-        if token:
-            headers["Authorization"] = f"Bearer {token}"
-        self._client = httpx.Client(base_url=self.base_url, headers=headers, timeout=timeout)
+        self.signing_secret = (signing_secret or "").strip() or None
+        event_hooks = {}
+        if self.signing_secret:
+            event_hooks["request"] = [httpx_signing_hook(self.signing_secret)]
+        self._client = httpx.Client(
+            base_url=self.base_url,
+            timeout=timeout,
+            event_hooks=event_hooks,
+        )
 
     def close(self) -> None:
         """关闭底层 HTTP 连接。"""
@@ -55,7 +62,7 @@ class SparkSandboxClient:
         return self._client.post("/v1/run", json=payload).raise_for_status().json()
 
     def run_cases(self, **payload: Any) -> dict[str, Any]:
-        """调用 ``/v1/run_cases`` 多测例执行（不做答案比对）。"""
+        """调用 ``/v1/run_cases`` 多测例执行。"""
         return self._client.post("/v1/run_cases", json=payload).raise_for_status().json()
 
     def run_cases_batch(self, submissions: list[dict[str, Any]]) -> dict[str, Any]:
@@ -94,14 +101,19 @@ class AsyncSparkSandboxClient:
         self,
         base_url: str = "http://127.0.0.1:8080",
         *,
-        token: str | None = None,
+        signing_secret: str | None = None,
         timeout: float = 120.0,
     ) -> None:
         self.base_url = base_url.rstrip("/")
-        headers = {}
-        if token:
-            headers["Authorization"] = f"Bearer {token}"
-        self._client = httpx.AsyncClient(base_url=self.base_url, headers=headers, timeout=timeout)
+        self.signing_secret = (signing_secret or "").strip() or None
+        event_hooks = {}
+        if self.signing_secret:
+            event_hooks["request"] = [httpx_signing_hook(self.signing_secret)]
+        self._client = httpx.AsyncClient(
+            base_url=self.base_url,
+            timeout=timeout,
+            event_hooks=event_hooks,
+        )
 
     async def close(self) -> None:
         """关闭底层异步 HTTP 连接。"""
@@ -133,7 +145,7 @@ class AsyncSparkSandboxClient:
         return resp.json()
 
     async def run_cases(self, **payload: Any) -> dict[str, Any]:
-        """异步调用 ``/v1/run_cases``（不做答案比对）。"""
+        """异步调用 ``/v1/run_cases``。"""
         resp = await self._client.post("/v1/run_cases", json=payload)
         resp.raise_for_status()
         return resp.json()

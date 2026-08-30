@@ -30,7 +30,7 @@ class RunCaseModel(BaseModel):
 
 
 class CheckerSpecModel(BaseModel):
-    """特判程序规格：只运行，不解释退出码含义。"""
+    """特判程序规格：编译运行后返回进程结果与 exit_code。"""
 
     language: str | None = None
     source: str | None = None
@@ -69,7 +69,7 @@ class RunCasesRequest(BaseModel):
     variables: dict[str, str] = Field(default_factory=dict)
 
 class RunCaseResultModel(BaseModel):
-    """单个测例的执行结果（不含输出比对）。"""
+    """单个测例的执行结果。"""
 
     case_id: str
     index: int

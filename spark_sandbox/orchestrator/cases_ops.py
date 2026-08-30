@@ -193,7 +193,7 @@ class CasesOps:
         redactor,
         worker=None,
     ) -> dict[str, Any]:
-        """只运行 checker，返回 ProcessResult 字典（含原始 exit_code）。
+        """运行 checker，返回 ProcessResult 字典（含原始 exit_code）。
 
         若传入 worker，则复用同一引擎进程（避免每测例二次 borrow）。
         """
@@ -292,7 +292,7 @@ class CasesOps:
         checker: dict[str, Any] | None = None,
         variables: dict[str, str] | None = None,
     ) -> dict[str, Any]:
-        """多测例执行：只跑程序（可选再跑 checker），不做答案比对。"""
+        """多测例执行：编译后对多组输入分别运行；可选再跑 checker / 返回原始 exit_code。"""
         if not self.languages.has(language):
             raise SandboxError(f"unsupported language: {language}")
         try:

@@ -84,21 +84,30 @@ def run_scenario(
 
 
 def main() -> int:
+    import os
+
     parser = argparse.ArgumentParser(description="SparkSandbox HTTP 基准")
     parser.add_argument("--base-url", default="http://127.0.0.1:8080")
-    parser.add_argument("--token", default=None)
+    parser.add_argument(
+        "--signing-secret",
+        default=os.environ.get("SPARK_SANDBOX_SIGNING_SECRET") or None,
+    )
     parser.add_argument("--count", type=int, default=40)
     parser.add_argument("--concurrency", type=int, default=8)
     parser.add_argument("--cases", type=int, default=20, help="run_cases 测例数")
     parser.add_argument("--out", type=Path, default=None, help="写入 JSON 报告路径")
     args = parser.parse_args()
 
-    headers = {}
-    if args.token:
-        headers["Authorization"] = f"Bearer {args.token}"
+    from spark_sandbox.signing import httpx_signing_hook
+
+    event_hooks = {}
+    if args.signing_secret:
+        event_hooks["request"] = [httpx_signing_hook(args.signing_secret)]
 
     results: list[ScenarioResult] = []
-    with httpx.Client(base_url=args.base_url.rstrip("/"), headers=headers, timeout=180.0) as client:
+    with httpx.Client(
+        base_url=args.base_url.rstrip("/"), timeout=180.0, event_hooks=event_hooks
+    ) as client:
         health = client.get("/v1/health")
         health.raise_for_status()
         health_body = health.json()

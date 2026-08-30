@@ -8,7 +8,9 @@
 # ----- HTTP 服务 -----
 host: "127.0.0.1"          # 仅本机访问
 port: 8080                 # 开发端口
-auth_token: ""             # 空=不鉴权
+signing_enabled: false     # 开发默认关验签
+signing_secret: ""
+auth_skew_seconds: 300
 
 # ----- 并发（开发机资源有限，池较小）-----
 max_concurrency: 8         # HTTP 准入并发

@@ -30,7 +30,10 @@ class ServerConfig:
 
     host: str = "127.0.0.1"
     port: int = 8080
-    auth_token: str = ""
+    # HMAC 请求验签：开关与密钥分离；关闭时不校验（即使配了密钥）
+    signing_enabled: bool = False
+    signing_secret: str = ""
+    auth_skew_seconds: int = 300
     max_concurrency: int = 8
     worker_pool_size: int = 4
     case_parallelism: int = 4
@@ -120,7 +123,9 @@ def load_config(path: str | Path | None = None) -> ServerConfig:
     cfg = ServerConfig(
         host=str(data.get("host", "127.0.0.1")),
         port=int(data.get("port", 8080)),
-        auth_token=str(data.get("auth_token", "")),
+        signing_enabled=bool(data.get("signing_enabled", False)),
+        signing_secret=str(data.get("signing_secret", "")),
+        auth_skew_seconds=int(data.get("auth_skew_seconds", 300)),
         max_concurrency=int(data.get("max_concurrency", 8)),
         worker_pool_size=int(data.get("worker_pool_size", 4)),
         case_parallelism=int(data.get("case_parallelism", 4)),
@@ -165,8 +170,11 @@ def load_config(path: str | Path | None = None) -> ServerConfig:
         cfg.host = os.environ["SPARK_SANDBOX_HOST"]
     if os.environ.get("SPARK_SANDBOX_PORT"):
         cfg.port = int(os.environ["SPARK_SANDBOX_PORT"])
-    if os.environ.get("SPARK_SANDBOX_AUTH_TOKEN") is not None:
-        cfg.auth_token = os.environ["SPARK_SANDBOX_AUTH_TOKEN"]
+    cfg.signing_enabled = _env_bool("SPARK_SANDBOX_SIGNING_ENABLED", cfg.signing_enabled)
+    if os.environ.get("SPARK_SANDBOX_SIGNING_SECRET") is not None:
+        cfg.signing_secret = os.environ["SPARK_SANDBOX_SIGNING_SECRET"]
+    if os.environ.get("SPARK_SANDBOX_AUTH_SKEW_SECONDS"):
+        cfg.auth_skew_seconds = int(os.environ["SPARK_SANDBOX_AUTH_SKEW_SECONDS"])
     if os.environ.get("SPARK_SANDBOX_BINARY"):
         cfg.binary = os.environ["SPARK_SANDBOX_BINARY"]
     if os.environ.get("SPARK_SANDBOX_MAX_CONCURRENCY"):
