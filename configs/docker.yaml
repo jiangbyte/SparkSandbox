@@ -9,6 +9,9 @@ port: 8080
 signing_enabled: false     # 生产请改为 true，并用 SPARK_SANDBOX_SIGNING_SECRET 注入密钥
 signing_secret: ""
 auth_skew_seconds: 300
+heartbeat_enabled: false   # 生产可开：SPARK_SANDBOX_HEARTBEAT_URL + signing_secret
+heartbeat_url: ""
+heartbeat_interval_seconds: 30
 
 # ----- 并发 -----
 max_concurrency: 8         # HTTP 准入；与池对齐，避免过多空等线程

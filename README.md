@@ -274,6 +274,33 @@ headers = {
 httpx.post("http://127.0.0.1:8080/v1/run", content=body, headers=headers)
 ```
 
+### 主动心跳上报（可选）
+
+沙箱可按间隔**主动**向业务方 URL 发 `POST`（不是入站 `/v1/heartbeat`）。默认关闭。
+
+| 配置 / 环境变量 | 默认 | 含义 |
+|-----------------|------|------|
+| `heartbeat_enabled` / `SPARK_SANDBOX_HEARTBEAT_ENABLED` | `false` | 总开关 |
+| `heartbeat_url` / `SPARK_SANDBOX_HEARTBEAT_URL` | `""` | 接收心跳的完整 URL |
+| `heartbeat_interval_seconds` / `SPARK_SANDBOX_HEARTBEAT_INTERVAL_SECONDS` | `30` | 间隔（秒，最小 5） |
+
+开启时须同时配置非空 `heartbeat_url` 与 `signing_secret`，否则进程拒绝启动。心跳**始终加签**（三个 `X-Spark-*` 头，算法同上），与入站 `signing_enabled` 无关。失败只打日志，不拖垮主服务。
+
+请求体示例（`Content-Type: application/json`）：
+
+```json
+{
+  "service": "SparkSandbox",
+  "version": "0.1.1",
+  "status": "ok",
+  "started_at": 1710000000.0,
+  "sent_at": 1710000030.0,
+  "pool": { "pool_size": 4, "active_count": 0 }
+}
+```
+
+`pool` 与 `GET /v1/health` 中的池统计同结构。接收方先按入站相同算法校验三个头，再处理 JSON。
+
 ### 接口一览
 
 表中「验签」列：仅在 `signing_enabled=true` 时生效。
@@ -340,6 +367,9 @@ curl -s http://127.0.0.1:8080/v1/run -H 'Content-Type: application/json' \
 | `SPARK_SANDBOX_SIGNING_ENABLED` | 是否强制 HMAC 验签 |
 | `SPARK_SANDBOX_SIGNING_SECRET` | HMAC 密钥 |
 | `SPARK_SANDBOX_AUTH_SKEW_SECONDS` | 验签时间戳偏差（秒） |
+| `SPARK_SANDBOX_HEARTBEAT_ENABLED` | 是否主动心跳上报 |
+| `SPARK_SANDBOX_HEARTBEAT_URL` | 心跳接收 URL |
+| `SPARK_SANDBOX_HEARTBEAT_INTERVAL_SECONDS` | 心跳间隔（秒，最小 5） |
 | `SPARK_SANDBOX_DISABLE_ISOLATION` | `1` 关 namespaces + cgroup |
 | `SPARK_SANDBOX_MAX_CONCURRENCY` | HTTP 准入并发 |
 | `SPARK_SANDBOX_WORKER_POOL_SIZE` | 常驻 worker 数 |

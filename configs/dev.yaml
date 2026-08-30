@@ -11,6 +11,9 @@ port: 8080                 # 开发端口
 signing_enabled: false     # 开发默认关验签
 signing_secret: ""
 auth_skew_seconds: 300
+heartbeat_enabled: false
+heartbeat_url: ""
+heartbeat_interval_seconds: 30
 
 # ----- 并发（开发机资源有限，池较小）-----
 max_concurrency: 8         # HTTP 准入并发

@@ -34,6 +34,10 @@ class ServerConfig:
     signing_enabled: bool = False
     signing_secret: str = ""
     auth_skew_seconds: int = 300
+    # 主动心跳：向业务 URL POST；开启时必须配置 url + signing_secret
+    heartbeat_enabled: bool = False
+    heartbeat_url: str = ""
+    heartbeat_interval_seconds: float = 30.0
     max_concurrency: int = 8
     worker_pool_size: int = 4
     case_parallelism: int = 4
@@ -126,6 +130,9 @@ def load_config(path: str | Path | None = None) -> ServerConfig:
         signing_enabled=bool(data.get("signing_enabled", False)),
         signing_secret=str(data.get("signing_secret", "")),
         auth_skew_seconds=int(data.get("auth_skew_seconds", 300)),
+        heartbeat_enabled=bool(data.get("heartbeat_enabled", False)),
+        heartbeat_url=str(data.get("heartbeat_url", "")),
+        heartbeat_interval_seconds=float(data.get("heartbeat_interval_seconds", 30.0)),
         max_concurrency=int(data.get("max_concurrency", 8)),
         worker_pool_size=int(data.get("worker_pool_size", 4)),
         case_parallelism=int(data.get("case_parallelism", 4)),
@@ -175,6 +182,13 @@ def load_config(path: str | Path | None = None) -> ServerConfig:
         cfg.signing_secret = os.environ["SPARK_SANDBOX_SIGNING_SECRET"]
     if os.environ.get("SPARK_SANDBOX_AUTH_SKEW_SECONDS"):
         cfg.auth_skew_seconds = int(os.environ["SPARK_SANDBOX_AUTH_SKEW_SECONDS"])
+    cfg.heartbeat_enabled = _env_bool("SPARK_SANDBOX_HEARTBEAT_ENABLED", cfg.heartbeat_enabled)
+    if os.environ.get("SPARK_SANDBOX_HEARTBEAT_URL") is not None:
+        cfg.heartbeat_url = os.environ["SPARK_SANDBOX_HEARTBEAT_URL"]
+    if os.environ.get("SPARK_SANDBOX_HEARTBEAT_INTERVAL_SECONDS"):
+        cfg.heartbeat_interval_seconds = float(
+            os.environ["SPARK_SANDBOX_HEARTBEAT_INTERVAL_SECONDS"]
+        )
     if os.environ.get("SPARK_SANDBOX_BINARY"):
         cfg.binary = os.environ["SPARK_SANDBOX_BINARY"]
     if os.environ.get("SPARK_SANDBOX_MAX_CONCURRENCY"):

@@ -42,6 +42,18 @@ Canonical（`\n` 分隔，仅两行）：
 
 详细算法与示例见 [README · 请求验签](../README.md#请求验签可选可开关)。
 
+### 1.1 主动心跳上报（出站）
+
+非入站 API。开启后服务按间隔向 `heartbeat_url` 发 `POST`，始终带三个 `X-Spark-*` 头（算法同 §1），与 `signing_enabled` 无关。开启时须配置 `heartbeat_url` + `signing_secret`。
+
+| 键 | 环境变量 | 默认 |
+|----|----------|------|
+| `heartbeat_enabled` | `SPARK_SANDBOX_HEARTBEAT_ENABLED` | `false` |
+| `heartbeat_url` | `SPARK_SANDBOX_HEARTBEAT_URL` | `""` |
+| `heartbeat_interval_seconds` | `SPARK_SANDBOX_HEARTBEAT_INTERVAL_SECONDS` | `30`（最小 5） |
+
+Body 字段：`service`、`version`、`status`、`started_at`、`sent_at`、`pool`（同 `/v1/health` 的 pool）。单次超时 5s，失败仅日志，下一轮继续。接收方验签方式与入站相同。
+
 ---
 
 ## 2. 通用约定
@@ -579,6 +591,9 @@ curl -s http://127.0.0.1:8080/v1/run \
 | `signing_enabled` | `SPARK_SANDBOX_SIGNING_ENABLED` | 是否强制验签 |
 | `signing_secret` | `SPARK_SANDBOX_SIGNING_SECRET` | HMAC 密钥 |
 | `auth_skew_seconds` | `SPARK_SANDBOX_AUTH_SKEW_SECONDS` | 时间戳偏差 |
+| `heartbeat_enabled` | `SPARK_SANDBOX_HEARTBEAT_ENABLED` | 主动心跳开关 |
+| `heartbeat_url` | `SPARK_SANDBOX_HEARTBEAT_URL` | 心跳接收 URL |
+| `heartbeat_interval_seconds` | `SPARK_SANDBOX_HEARTBEAT_INTERVAL_SECONDS` | 间隔秒（最小 5） |
 
 ### 15.2 并发与池
 
