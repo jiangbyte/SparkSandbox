@@ -1,6 +1,6 @@
 # SparkSandbox
 
-![Version](https://img.shields.io/badge/version-0.1.0-blue)
+![Version](https://img.shields.io/badge/version-0.1.1-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![Platform](https://img.shields.io/badge/platform-Linux-lightgrey)
 ![C++](https://img.shields.io/badge/C%2B%2B-20-00599C?logo=cplusplus)
@@ -196,11 +196,11 @@ export PYTHONPATH=.
 | POST | `/v1/run_cases/batch` | 批量多测例 |
 | POST | `/v1/run_pipeline` | checker / interactive |
 | POST | `/v1/exec` | 底层命令序列 |
-| GET | `/v1/files` | 文件仓列表（GET 也要签，body 按空字节哈希） |
+| GET | `/v1/files` | 文件仓列表（GET 也要签） |
 | POST | `/v1/files` | 单文件上传 |
 | POST | `/v1/files/batch` | 批量上传 |
 | POST | `/v1/files/bundle` | 测例包上传 |
-| GET | `/v1/files/{file_id}` | 下载（路径含 `file_id`，按实际 PATH 签名） |
+| GET | `/v1/files/{file_id}` | 下载 |
 | POST | `/v1/files/delete` | 删除 |
 
 **公开、不要求验签**（开启验签后也可裸调）：
@@ -225,26 +225,15 @@ export PYTHONPATH=.
 | `X-Spark-Nonce` | 一次性随机串（建议 UUID）；同一 nonce 在 TTL 内不可复用 |
 | `X-Spark-Signature` | `hex(HMAC-SHA256(signing_secret, canonical))`（小写 hex） |
 
-**Canonical string**（行之间为单个 `\n`，无尾部多余换行）：
+**Canonical string**（两行，中间一个 `\n`）：
 
 ```
-{METHOD}
-{PATH}
 {timestamp}
 {nonce}
-{hex(sha256(raw_body))}
 ```
 
-规则：
-
-- `METHOD`：大写，如 `GET` / `POST`
-- `PATH`：不含 query，如 `/v1/run`、`/v1/files/abc-uuid`（与实际请求路径一致）
-- `timestamp` / `nonce`：与请求头字符串完全一致
-- `raw_body`：HTTP **原始 body 字节**
-  - JSON：对发出的 JSON 字节哈希（不要先 parse 再序列化，避免空格差异）
-  - **multipart**：对**整包** multipart 原始字节哈希（含 boundary）
-  - **无 body 的 GET**：对空字节 `b""` 做 sha256
-- 若 URL 带 query：在上述五行后再追加一行「按 key 排序后的 query」（`application/x-www-form-urlencoded` 风格）；当前公开 API 基本无 query
+`timestamp` / `nonce` 须与请求头字符串完全一致。  
+验签只证明持有密钥 + 新鲜度/防重放，**不绑定** METHOD、PATH、body；请求体完整性由链路或业务自行保证。
 
 `Authorization` 等头**不参与、也不替代**验签；仅带 Bearer 仍会 401。
 
@@ -259,11 +248,11 @@ curl -s http://127.0.0.1:8080/v1/run -H 'Content-Type: application/json' \
   -d '{"language":"python3","code":"print(input())","stdin":"hi"}'
 ```
 
-`signing_enabled=true` 时自行加签（body 字节必须与发出去的完全一致）：
+`signing_enabled=true` 时自行加签：
 
 ```python
-import hashlib
 import hmac
+import hashlib
 import json
 import time
 import uuid
@@ -274,15 +263,7 @@ secret = "your-secret"
 body = json.dumps({"language": "python3", "code": "print(1)"}).encode()
 ts = str(int(time.time()))
 nonce = uuid.uuid4().hex
-canonical = "\n".join(
-    [
-        "POST",
-        "/v1/run",
-        ts,
-        nonce,
-        hashlib.sha256(body).hexdigest(),
-    ]
-)
+canonical = f"{ts}\n{nonce}"
 sig = hmac.new(secret.encode(), canonical.encode(), hashlib.sha256).hexdigest()
 headers = {
     "Content-Type": "application/json",
@@ -316,7 +297,7 @@ httpx.post("http://127.0.0.1:8080/v1/run", content=body, headers=headers)
 | GET | `/v1/files/{file_id}` | **是** | 下载 |
 | POST | `/v1/files/delete` | **是** | 删除（body: `file_id`） |
 
-多数执行接口支持 JSON 或 **multipart**（表单字段 `payload` = JSON + 文件字段）；multipart 时签名覆盖**整包 raw body**。
+多数执行接口支持 JSON 或 **multipart**（表单字段 `payload` = JSON + 文件字段）；验签不绑定 body。
 
 ### `/v1/run`
 

@@ -1,4 +1,4 @@
-"""HMAC 请求验签：开关、正例、篡改、过期、重放、缺头。"""
+"""HMAC 请求验签：开关、正例、过期、重放、缺头（Canonical = timestamp\\nnonce）。"""
 
 from __future__ import annotations
 
@@ -111,7 +111,7 @@ def test_signing_enabled_authorization_alone_rejected(signed_client: TestClient)
 def test_signing_enabled_valid_signature(signed_client: TestClient) -> None:
     body = {"language": "python3", "code": "print(2)"}
     raw = json.dumps(body).encode("utf-8")
-    headers = sign_request(SECRET, method="POST", path="/v1/run", body=raw)
+    headers = sign_request(SECRET)
     headers["Content-Type"] = "application/json"
     resp = signed_client.post("/v1/run", content=raw, headers=headers)
     assert resp.status_code == 200, resp.text
@@ -119,26 +119,20 @@ def test_signing_enabled_valid_signature(signed_client: TestClient) -> None:
     assert resp.json()["stdout"].strip() == "2"
 
 
-def test_signing_enabled_tampered_body(signed_client: TestClient) -> None:
-    body = {"language": "python3", "code": "print(1)"}
-    raw = json.dumps(body).encode("utf-8")
-    headers = sign_request(SECRET, method="POST", path="/v1/run", body=raw)
+def test_signing_enabled_body_not_bound(signed_client: TestClient) -> None:
+    """Canonical 不含 body：同签名头改 body 仍可通过验签。"""
+    headers = sign_request(SECRET)
     headers["Content-Type"] = "application/json"
-    tampered = json.dumps({"language": "python3", "code": "print(9)"}).encode("utf-8")
-    resp = signed_client.post("/v1/run", content=tampered, headers=headers)
-    assert resp.status_code == 401
+    raw = json.dumps({"language": "python3", "code": "print(9)"}).encode("utf-8")
+    resp = signed_client.post("/v1/run", content=raw, headers=headers)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["stdout"].strip() == "9"
 
 
 def test_signing_enabled_expired_timestamp(signed_client: TestClient) -> None:
     body = {"language": "python3", "code": "print(1)"}
     raw = json.dumps(body).encode("utf-8")
-    headers = sign_request(
-        SECRET,
-        method="POST",
-        path="/v1/run",
-        body=raw,
-        timestamp=int(time.time()) - 10_000,
-    )
+    headers = sign_request(SECRET, timestamp=int(time.time()) - 10_000)
     headers["Content-Type"] = "application/json"
     resp = signed_client.post("/v1/run", content=raw, headers=headers)
     assert resp.status_code == 401
@@ -148,13 +142,7 @@ def test_signing_enabled_expired_timestamp(signed_client: TestClient) -> None:
 def test_signing_enabled_nonce_replay(signed_client: TestClient) -> None:
     body = {"language": "python3", "code": "print(1)"}
     raw = json.dumps(body).encode("utf-8")
-    headers = sign_request(
-        SECRET,
-        method="POST",
-        path="/v1/run",
-        body=raw,
-        nonce="fixed-nonce-for-replay-test",
-    )
+    headers = sign_request(SECRET, nonce="fixed-nonce-for-replay-test")
     headers["Content-Type"] = "application/json"
     first = signed_client.post("/v1/run", content=raw, headers=headers)
     assert first.status_code == 200, first.text
@@ -172,8 +160,7 @@ def test_create_app_rejects_enabled_without_secret() -> None:
 
 
 def test_multipart_signed(signed_client: TestClient) -> None:
-    """对 multipart raw body 验签后上传。"""
-    # 构造简单 multipart：仅 payload JSON（无文件）也可走 multipart 路径
+    """multipart 只需验签头，不必对 raw body 哈希。"""
     boundary = "----SparkBoundary7MA4YWxk"
     payload = json.dumps({"language": "python3", "code": "print(3)"})
     parts = (
@@ -183,7 +170,7 @@ def test_multipart_signed(signed_client: TestClient) -> None:
         f"--{boundary}--\r\n"
     )
     raw = parts.encode("utf-8")
-    headers = sign_request(SECRET, method="POST", path="/v1/run", body=raw)
+    headers = sign_request(SECRET)
     headers["Content-Type"] = f"multipart/form-data; boundary={boundary}"
     resp = signed_client.post("/v1/run", content=raw, headers=headers)
     assert resp.status_code == 200, resp.text

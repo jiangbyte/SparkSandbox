@@ -1,5 +1,7 @@
 """HMAC-SHA256 请求签名工具（服务端验签与仓库内测试复用；非对外 SDK）。
 
+Canonical 仅为 timestamp + nonce（不绑定 method/path/body）。
+
 Copyright (c) 2026 SparkSandbox
 Author: Charlie
 """
@@ -12,51 +14,15 @@ import threading
 import time
 import uuid
 from collections import OrderedDict
-from urllib.parse import parse_qsl, urlencode
 
 HEADER_TIMESTAMP = "X-Spark-Timestamp"
 HEADER_NONCE = "X-Spark-Nonce"
 HEADER_SIGNATURE = "X-Spark-Signature"
 
 
-def body_sha256_hex(body: bytes) -> str:
-    """对请求体做 SHA-256，返回小写 hex。"""
-    return hashlib.sha256(body or b"").hexdigest()
-
-
-def sorted_query(query: str) -> str:
-    """将 query string 按 key 排序后重新编码；空则返回空串。"""
-    if not query:
-        return ""
-    pairs = parse_qsl(query, keep_blank_values=True)
-    return urlencode(sorted(pairs))
-
-
-def canonical_string(
-    method: str,
-    path: str,
-    timestamp: str,
-    nonce: str,
-    body: bytes,
-    *,
-    query: str = "",
-) -> str:
-    """构造待签名字符串（行以 ``\\n`` 分隔）。
-
-    固定五行：METHOD、PATH、timestamp、nonce、body_sha256。
-    若有 query，追加第六行：排序后的 query。
-    """
-    parts = [
-        method.upper(),
-        path,
-        str(timestamp),
-        nonce,
-        body_sha256_hex(body),
-    ]
-    sq = sorted_query(query)
-    if sq:
-        parts.append(sq)
-    return "\n".join(parts)
+def canonical_string(timestamp: str, nonce: str) -> str:
+    """构造待签名字符串：``timestamp\\nnonce``。"""
+    return f"{timestamp}\n{nonce}"
 
 
 def sign_canonical(secret: str, canonical: str) -> str:
@@ -71,17 +37,13 @@ def sign_canonical(secret: str, canonical: str) -> str:
 def sign_request(
     secret: str,
     *,
-    method: str,
-    path: str,
-    body: bytes = b"",
-    query: str = "",
     timestamp: int | None = None,
     nonce: str | None = None,
 ) -> dict[str, str]:
-    """生成验签相关请求头。"""
+    """生成验签相关请求头（仅依赖 secret + 时间戳 + nonce）。"""
     ts = str(int(time.time()) if timestamp is None else timestamp)
     n = nonce or uuid.uuid4().hex
-    canonical = canonical_string(method, path, ts, n, body, query=query)
+    canonical = canonical_string(ts, n)
     return {
         HEADER_TIMESTAMP: ts,
         HEADER_NONCE: n,
@@ -92,18 +54,14 @@ def sign_request(
 def verify_signature(
     secret: str,
     *,
-    method: str,
-    path: str,
-    body: bytes,
     timestamp: str,
     nonce: str,
     signature: str,
-    query: str = "",
 ) -> bool:
     """恒定时间比较签名是否匹配。"""
     if not secret or not signature:
         return False
-    canonical = canonical_string(method, path, timestamp, nonce, body, query=query)
+    canonical = canonical_string(timestamp, nonce)
     expected = sign_canonical(secret, canonical)
     return hmac.compare_digest(expected, signature.strip().lower())
 
@@ -140,30 +98,11 @@ class NonceCache:
 
 
 def httpx_signing_hook(secret: str):
-    """返回 httpx event hook：在发送前为请求附加验签头。"""
+    """返回 httpx event hook：在发送前附加验签头（不读 body）。"""
 
     def on_request(request: object) -> None:
-        req = request
-        content = getattr(req, "content", None)
-        if content is None:
-            content = b""
-        elif isinstance(content, str):
-            content = content.encode("utf-8")
-        url = req.url
-        path = url.path
-        raw_q = url.query
-        if isinstance(raw_q, (bytes, bytearray)):
-            query = raw_q.decode("utf-8")
-        else:
-            query = str(raw_q or "")
-        signed = sign_request(
-            secret,
-            method=req.method,
-            path=path,
-            body=bytes(content),
-            query=query,
-        )
+        signed = sign_request(secret)
         for key, value in signed.items():
-            req.headers[key] = value
+            request.headers[key] = value
 
     return on_request

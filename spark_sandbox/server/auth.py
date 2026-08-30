@@ -33,7 +33,10 @@ async def verify_auth(
     x_spark_nonce: str | None = Header(default=None, alias=HEADER_NONCE),
     x_spark_signature: str | None = Header(default=None, alias=HEADER_SIGNATURE),
 ) -> None:
-    """受保护路由依赖：``signing_enabled`` 时校验 HMAC；关闭则直接通过。"""
+    """受保护路由依赖：``signing_enabled`` 时校验 HMAC；关闭则直接通过。
+
+    Canonical 仅为 timestamp + nonce，不绑定 method/path/body。
+    """
     enabled = bool(getattr(request.app.state, "signing_enabled", False))
     if not enabled:
         return
@@ -59,18 +62,11 @@ async def verify_auth(
     if nonce_cache is None or not nonce_cache.accept(x_spark_nonce):
         raise HTTPException(status_code=401, detail="invalid or replayed nonce")
 
-    body = await request.body()
-    path = request.url.path
-    query = request.url.query or ""
     ok = verify_signature(
         secret,
-        method=request.method,
-        path=path,
-        body=body,
         timestamp=x_spark_timestamp,
         nonce=x_spark_nonce,
         signature=x_spark_signature,
-        query=query,
     )
     if not ok:
         raise HTTPException(status_code=401, detail="invalid signature")

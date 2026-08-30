@@ -21,17 +21,14 @@
 | `X-Spark-Nonce` | 一次性随机串；TTL 内不可复用 |
 | `X-Spark-Signature` | `hex(HMAC-SHA256(secret, canonical))` |
 
-Canonical（`\n` 分隔）：
+Canonical（`\n` 分隔，仅两行）：
 
 ```
-{METHOD}
-{PATH}
 {timestamp}
 {nonce}
-{hex(sha256(raw_body))}
 ```
 
-有 query 时再追加一行排序后的 query。GET 无 body 时对空字节哈希；multipart 对**整包 raw body** 哈希。
+证明持有密钥 + 新鲜度/防重放；**不绑定** METHOD、PATH、body。
 
 | 须验签 | 公开（永不要求验签） |
 |--------|----------------------|
@@ -542,7 +539,7 @@ curl -s http://127.0.0.1:8080/v1/run \
 
 ### `GET /v1/files/{file_id}`
 
-下载原始字节。PATH 参与验签时必须与请求路径一致。
+下载原始字节。开启验签时同样只需带合法的 `X-Spark-*` 头。
 
 ### `POST /v1/files/delete`
 
@@ -565,7 +562,7 @@ curl -s http://127.0.0.1:8080/v1/run \
 | 其它文件字段名 | 作为工作区相对路径 `copy_in` |
 
 上传个数/大小受 `upload_max_multipart_*` 约束。  
-**验签时对整个 multipart 原始 body 做 sha256。**
+开启验签时同样只需带 `X-Spark-*` 头（不哈希 multipart body）。
 
 ---
 
@@ -664,7 +661,7 @@ import httpx
 secret = "your-secret"
 body = json.dumps({"language": "python3", "code": "print(1)"}).encode()
 ts, nonce = str(int(time.time())), uuid.uuid4().hex
-canonical = "\n".join(["POST", "/v1/run", ts, nonce, hashlib.sha256(body).hexdigest()])
+canonical = f"{ts}\n{nonce}"
 sig = hmac.new(secret.encode(), canonical.encode(), hashlib.sha256).hexdigest()
 httpx.post(
     "http://127.0.0.1:8080/v1/run",
