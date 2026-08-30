@@ -1,0 +1,213 @@
+# 语言命令表：argv/env/limits 与 seccomp 配置名（须引擎已注册）。
+# 占位符：{source} {exe} {exe_dir} {workspace} {memory_bytes}
+# SQL 连接：{db_host} {db_port} {db_user} {db_password} {db_name}（由请求 variables 注入）
+# isolate_network：可选；false 时该语言运行覆盖隔离配置（远程 DB 客户端）
+
+languages:
+  - id: c11
+    label: C11
+    source_filename: main.c
+    exe_filename: main
+    compile:
+      argv:
+        - /usr/bin/gcc
+        - -DONLINE_JUDGE
+        - -O2
+        - -pipe
+        - -std=c11
+        - "{source}"
+        - -lm
+        - -o
+        - "{exe}"
+      env: []
+      seccomp: none
+    run:
+      argv: ["{exe}"]
+      env: []
+      seccomp: c_cpp
+
+  - id: cpp17
+    label: C++17
+    source_filename: main.cpp
+    exe_filename: main
+    compile:
+      argv:
+        - /usr/bin/g++
+        - -DONLINE_JUDGE
+        - -O2
+        - -pipe
+        - -std=c++17
+        - "{source}"
+        - -lm
+        - -o
+        - "{exe}"
+      env: []
+      seccomp: none
+    run:
+      argv: ["{exe}"]
+      env: []
+      seccomp: c_cpp
+
+  - id: python3
+    label: Python 3
+    source_filename: main.py
+    exe_filename: main.py
+    run:
+      argv: [/usr/bin/python3, "{source}"]
+      env:
+        - PYTHONIOENCODING=UTF-8
+        - PYTHONDONTWRITEBYTECODE=1
+      seccomp: general
+      memory_limit_check_only: true
+
+  - id: java17
+    label: Java 17
+    source_filename: Main.java
+    exe_filename: Main
+    compile:
+      argv:
+        - /usr/bin/javac
+        - -encoding
+        - UTF-8
+        - -d
+        - "{exe_dir}"
+        - "{source}"
+      env:
+        - "HOME={workspace}"
+        - "TMPDIR={workspace}"
+      seccomp: none
+      limits:
+        cpu_time_ms: 5000
+        real_time_ms: 8000
+        memory_bytes: 1073741824
+        stack_bytes: 134217728
+        processes: -1
+        output_bytes: 8388608
+    run:
+      argv:
+        - /usr/bin/java
+        - -cp
+        - "{exe_dir}"
+        - -Xmx{memory_bytes}
+        - -Dfile.encoding=UTF-8
+        - Main
+      env:
+        - "HOME={workspace}"
+        - "TMPDIR={workspace}"
+      seccomp: none
+      memory_limit_check_only: true
+
+  - id: go
+    label: Go
+    source_filename: main.go
+    exe_filename: main
+    compile:
+      argv: [/usr/bin/go, build, -o, "{exe}", "{source}"]
+      env:
+        - GO111MODULE=off
+        - CGO_ENABLED=0
+        - "HOME={workspace}"
+        - "GOCACHE={workspace}/.gocache"
+        - "GOTMPDIR={workspace}"
+      seccomp: none
+    run:
+      argv: ["{exe}"]
+      env: []
+      seccomp: golang
+      memory_limit_check_only: true
+
+  - id: nodejs
+    label: Node.js
+    source_filename: main.js
+    exe_filename: main.js
+    run:
+      argv: [/usr/bin/node, "{source}"]
+      env: []
+      seccomp: node
+      memory_limit_check_only: true
+
+  # 示例：默认不启用；启用需装 rustc，并加入 enabled_languages
+  - id: rust
+    label: Rust
+    source_filename: main.rs
+    exe_filename: main
+    compile:
+      argv: [/usr/bin/rustc, -O, "{source}", -o, "{exe}"]
+      env:
+        - "HOME={workspace}"
+        - "TMPDIR={workspace}"
+        - "CARGO_HOME={workspace}/.cargo"
+      seccomp: none
+    run:
+      argv: ["{exe}"]
+      env: []
+      seccomp: c_cpp
+
+  # SQLite CLI：本地文件库；seccomp=sql_client（可写库文件）
+  - id: sql_sqlite
+    label: SQLite
+    source_filename: main.sql
+    exe_filename: main.sql
+    run:
+      argv:
+        - /usr/bin/sqlite3
+        - "{workspace}/db.sqlite"
+        - ".read {source}"
+      env: []
+      seccomp: sql_client
+      memory_limit_check_only: true
+
+  # MySQL 客户端：默认不启用；需装 mysql 客户端；请求传 variables
+  - id: sql_mysql
+    label: MySQL
+    source_filename: main.sql
+    exe_filename: main.sql
+    isolate_network: false
+    default_variables:
+      db_host: "127.0.0.1"
+      db_port: "3306"
+      db_user: "root"
+      db_password: ""
+      db_name: "test"
+    run:
+      argv:
+        - /usr/bin/mysql
+        - -h{db_host}
+        - -P{db_port}
+        - -u{db_user}
+        - -p{db_password}
+        - "{db_name}"
+        - -e
+        - "source {source}"
+      env: []
+      seccomp: sql_client
+      memory_limit_check_only: true
+
+  # SQL Server 客户端（sqlcmd）：默认不启用
+  - id: sql_sqlserver
+    label: SQL Server
+    source_filename: main.sql
+    exe_filename: main.sql
+    isolate_network: false
+    default_variables:
+      db_host: "127.0.0.1"
+      db_port: "1433"
+      db_user: "sa"
+      db_password: ""
+      db_name: "master"
+    run:
+      argv:
+        - /usr/bin/sqlcmd
+        - -S
+        - "{db_host},{db_port}"
+        - -U
+        - "{db_user}"
+        - -P
+        - "{db_password}"
+        - -d
+        - "{db_name}"
+        - -i
+        - "{source}"
+      env: []
+      seccomp: sql_client
+      memory_limit_check_only: true

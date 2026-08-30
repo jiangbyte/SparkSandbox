@@ -1,0 +1,31 @@
+# SparkSandbox 语言环境基础镜像：工具链一次装好，日常只重建 server。
+# 构建：bash scripts/build_base.sh
+# 标签默认：spark-sandbox:base
+
+FROM debian:bookworm-slim
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    LANG=C.UTF-8 \
+    LC_ALL=C.UTF-8
+
+# 包列表顺序与历史 server 层对齐，便于命中本地 build cache
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    python3 \
+    python3-pip \
+    python3-venv \
+    libseccomp2 \
+    gcc \
+    g++ \
+    openjdk-17-jdk-headless \
+    golang-go \
+    nodejs \
+    rustc \
+    sqlite3 \
+    ca-certificates \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+LABEL org.opencontainers.image.title="SparkSandbox base" \
+      org.opencontainers.image.description="Language toolchains for SparkSandbox runtime"

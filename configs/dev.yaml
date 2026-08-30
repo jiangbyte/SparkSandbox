@@ -1,0 +1,73 @@
+# =============================================================================
+# SparkSandbox 开发配置（无特权本机 / WSL）
+# 用法：export SPARK_SANDBOX_CONFIG=configs/dev.yaml
+# 特点：关闭 namespaces/cgroup，上传限额更小，便于快速迭代。
+# 未列出的字段由代码默认值补齐；完整说明见 configs/default.yaml。
+# =============================================================================
+
+# ----- HTTP 服务 -----
+host: "127.0.0.1"          # 仅本机访问
+port: 8080                 # 开发端口
+auth_token: ""             # 空=不鉴权
+
+# ----- 并发（开发机资源有限，池较小）-----
+max_concurrency: 8         # HTTP 准入并发
+worker_pool_size: 2        # 引擎 worker 数
+case_parallelism: 2        # run_cases 默认并行测例数（≤ worker_pool_size）
+batch_parallelism: 2       # batch 接口同时处理的提交数
+borrow_timeout: 30.0       # 借 worker 最长等待（秒）
+max_queue_wait_seconds: 0.0  # 0=不启用额外排队硬超时
+allow_emergency_worker: true # 开发允许应急 worker，减少偶发排队失败
+# request_timeout 省略：默认 0（不额外限制引擎 RPC）
+
+# ----- 输出 -----
+capture_output_limit: 1048576   # 读入内存的 stdout/stderr 上限（字节）
+inline_output_limit: 65536      # 内联回传阈值；更大则转 file_id/摘要
+output_preview_bytes: 4096      # summary 策略预览长度
+
+# ----- 路径 -----
+workspace_root: "/tmp/spark-sandbox"
+file_store_root: "/tmp/spark-sandbox-files"
+# file_store_max_bytes / ttl 省略：用代码默认（512MiB / 3600s）
+
+# ----- 上传（开发收紧，便于测 413）-----
+upload_max_file_bytes: 1048576              # 单文件 1MiB
+upload_max_batch_files: 8                   # batch 最多 8 个文件
+upload_max_bundle_bytes: 4194304            # 测例包 4MiB
+upload_max_multipart_files: 8               # multipart 文件个数
+upload_max_multipart_total_bytes: 4194304   # multipart 合计大小
+
+# ----- 编译缓存 -----
+compile_cache_root: "/tmp/spark-sandbox-ccache"
+compile_cache_enabled: true
+# compile_cache_max_bytes / ttl 省略：用代码默认
+
+enable_metrics: true
+# binary 省略：由 SPARK_SANDBOX_BINARY 或自动探测
+
+# ----- 隔离：开发关闭（无需 root / privileged）-----
+isolation:
+  enable_namespaces: false   # 关：不创建新命名空间
+  isolate_network: true      # 以下在 enable_namespaces=false 时不生效，保留便于对照
+  isolate_ipc: true
+  isolate_uts: true
+  private_mounts: true
+  rootfs_path: ""
+  use_pivot_root: true
+  bind_workspace: true
+  bind_mounts: []
+
+cgroup:
+  enabled: false             # 关：不写 cgroup
+  version: "auto"
+  base_path: "/sys/fs/cgroup/spark-sandbox"
+
+# languages_file: configs/languages.yaml
+
+enabled_languages:
+  - c11
+  - cpp17
+  - python3
+  - java17
+  - go
+  - nodejs

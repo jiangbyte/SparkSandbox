@@ -1,0 +1,42 @@
+# BASE_IMAGE 必须在首个 FROM 之前声明（BuildKit 要求）
+ARG BASE_IMAGE=spark-sandbox:base
+
+# engine：仅编译 C++ 内核（体积小，与语言运行时分离）
+FROM debian:bookworm-slim AS engine
+
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    pkg-config \
+    libseccomp-dev \
+    ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /src
+COPY Makefile CMakeLists.txt ./
+COPY src ./src
+COPY include ./include
+COPY third_party ./third_party
+RUN make -j"$(nproc)"
+
+
+# runtime：基于语言环境 base（默认 spark-sandbox:base）
+# 构建 base：bash scripts/build_base.sh
+# 覆盖：docker build --build-arg BASE_IMAGE=your/registry/spark-base:tag ...
+FROM ${BASE_IMAGE} AS runtime
+
+WORKDIR /app
+COPY --from=engine /src/build/sparksandbox /usr/local/bin/sparksandbox
+
+COPY requirements.txt ./
+RUN pip3 install --no-cache-dir --break-system-packages -r requirements.txt
+
+COPY spark_sandbox ./spark_sandbox
+COPY configs ./configs
+
+ENV SPARK_SANDBOX_BINARY=/usr/local/bin/sparksandbox \
+    SPARK_SANDBOX_CONFIG=/app/configs/docker.yaml \
+    PYTHONPATH=/app
+
+EXPOSE 8080
+CMD ["python3", "-m", "spark_sandbox", "--host", "0.0.0.0", "--port", "8080"]

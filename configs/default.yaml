@@ -1,0 +1,143 @@
+# =============================================================================
+# SparkSandbox 默认配置（生产倾向）
+# 加载：SPARK_SANDBOX_CONFIG 未设置时，优先读本文件。
+# 环境变量可覆盖部分项，见 spark_sandbox/config.py。
+# =============================================================================
+
+# ----- HTTP 服务 -----
+# 监听地址。容器内请用 0.0.0.0；本机开发可用 127.0.0.1
+host: "127.0.0.1"
+# 监听端口
+port: 8080
+# Bearer Token；空字符串表示不鉴权。也可用环境变量 SPARK_SANDBOX_AUTH_TOKEN
+auth_token: ""
+
+# ----- 并发与 worker 池 -----
+# HTTP 请求准入并发上限（asyncio 信号量）。会与 worker_pool_size 对齐，过大只会空等
+max_concurrency: 8
+# 常驻引擎 worker 进程数；真实并行执行能力的硬上限
+worker_pool_size: 4
+# 单次 /v1/run_cases 默认测例并行度（实际还会 clamp 到 ≤ worker_pool_size）
+case_parallelism: 4
+# /v1/run_cases/batch 中同时处理的提交份数
+batch_parallelism: 2
+# 从池中借用 worker 的最长等待秒数；超时后按 allow_emergency_worker / max_queue_wait 策略处理
+borrow_timeout: 30.0
+# 排队等待硬上限（秒）。>0 时超时抛错且不创建应急 worker；0 表示仅受 borrow_timeout 约束
+max_queue_wait_seconds: 0.0
+# 池耗尽且超时后是否临时拉起应急 worker（生产建议 false，避免 fork 风暴）
+allow_emergency_worker: false
+# 单次引擎请求墙钟超时（秒）。0 表示不额外限制（仍受测例 limits.real_time_ms 约束）
+request_timeout: 0.0
+
+# ----- 输出捕获与回传 -----
+# 从 stdout/stderr 文件读入内存的最大字节数（防止超大输出撑爆编排进程）
+capture_output_limit: 1048576
+# result_policy=auto/inline 时，超过该大小的输出改存 FileStore 或摘要
+inline_output_limit: 65536
+# result_policy=summary 时预览截断长度（字节）
+output_preview_bytes: 4096
+
+# ----- 工作区与文件仓 -----
+# 每次执行的临时工作目录根路径（其下会创建 spark-run-*/spark-cases-*）
+workspace_root: "/tmp/spark-sandbox"
+# 文件仓根目录：上传测例、大输出 file_id 存放处
+file_store_root: "/tmp/spark-sandbox-files"
+# 文件仓总容量上限（字节）；超限按 LRU/过期淘汰
+file_store_max_bytes: 536870912
+# 文件仓条目默认存活时间（秒）
+file_store_ttl_seconds: 3600
+
+# ----- 上传限制 -----
+# 单文件上传上限（/v1/files、multipart 中单个文件），单位字节
+upload_max_file_bytes: 16777216
+# /v1/files/batch 单次最多文件个数
+upload_max_batch_files: 32
+# /v1/files/bundle 测例包（zip/tar）大小上限
+upload_max_bundle_bytes: 67108864
+# multipart 请求中最多上传文件个数（不含 payload 文本字段）
+upload_max_multipart_files: 32
+# multipart 请求中所有文件内容合计大小上限
+upload_max_multipart_total_bytes: 67108864
+
+# ----- 编译缓存 -----
+# 编译产物缓存目录（按源码+编译命令指纹复用）
+compile_cache_root: "/tmp/spark-sandbox-ccache"
+# 编译缓存总容量上限（字节）
+compile_cache_max_bytes: 536870912
+# 单条缓存 TTL（秒）
+compile_cache_ttl_seconds: 3600
+# 是否启用编译缓存
+compile_cache_enabled: true
+
+# ----- 其它 -----
+# 是否暴露 /v1/metrics（Prometheus 文本）
+enable_metrics: true
+# 引擎二进制路径；空则自动探测。也可用 SPARK_SANDBOX_BINARY
+binary: ""
+
+# ----- 进程隔离（Linux namespaces / rootfs）-----
+isolation:
+  # 总开关：关闭后不创建新命名空间（仅适合本机无特权开发）
+  enable_namespaces: true
+  # CLONE_NEWNET：隔离网络
+  isolate_network: true
+  # CLONE_NEWIPC：隔离 System V IPC / POSIX 消息队列等
+  isolate_ipc: true
+  # CLONE_NEWUTS：隔离 hostname
+  isolate_uts: true
+  # 将 mount 设为 private，避免传播到宿主机
+  private_mounts: true
+  # 可选 rootfs 路径；空表示不 pivot 到完整 rootfs（仅做 namespace + 工作区）
+  rootfs_path: ""
+  # 有 rootfs_path 时是否 pivot_root
+  use_pivot_root: true
+  # 是否把本次 workspace 绑定进隔离环境
+  bind_workspace: true
+  # 额外 bind 挂载列表：[{source, target, read_only, recursive}, ...]
+  bind_mounts: []
+
+# ----- cgroup 资源限制 -----
+cgroup:
+  # 是否通过 cgroup 限制内存/进程数（需特权或合适的 cgroup 委托）
+  enabled: true
+  # "auto" | "v1" | "v2"：自动探测或强制版本
+  version: "auto"
+  # cgroup 基路径（v2 统一层级下的子树；容器内常配合 --cgroupns=host）
+  base_path: "/sys/fs/cgroup/spark-sandbox"
+
+# ----- 默认运行资源限制（可被请求 body.limits 覆盖）-----
+default_limits:
+  # CPU 时间上限（毫秒，用户态+内核态累计语义由引擎实现）
+  cpu_time_ms: 1000
+  # 墙钟时间上限（毫秒）
+  real_time_ms: 3000
+  # 内存上限（字节）
+  memory_bytes: 268435456
+  # 栈上限（字节）
+  stack_bytes: 134217728
+  # 允许的进程/线程数；-1 表示不限制（部分语言编译需要）
+  processes: 32
+  # 输出（stdout/stderr）字节上限
+  output_bytes: 1048576
+
+# ----- 默认编译资源限制（可被请求 compile_limits 覆盖）-----
+default_compile_limits:
+  cpu_time_ms: 10000
+  real_time_ms: 15000
+  memory_bytes: 536870912
+  stack_bytes: 134217728
+  processes: -1
+  output_bytes: 8388608
+
+# ----- 语言命令表（相对仓库根或绝对路径；空则 configs/languages.yaml）-----
+# languages_file: configs/languages.yaml
+
+# ----- 启用的语言 KEY（须在 languages.yaml 中存在）-----
+enabled_languages:
+  - c11
+  - cpp17
+  - python3
+  - java17
+  - go
+  - nodejs

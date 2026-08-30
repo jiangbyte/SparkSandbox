@@ -1,0 +1,93 @@
+# =============================================================================
+# SparkSandbox 容器配置（Dockerfile 默认 SPARK_SANDBOX_CONFIG）
+# 基础镜像：debian:bookworm-slim
+# =============================================================================
+
+# ----- HTTP：容器内需对外暴露 -----
+host: "0.0.0.0"            # 监听所有网卡
+port: 8080
+auth_token: ""             # 生产环境请设置强 token，或用 SPARK_SANDBOX_AUTH_TOKEN
+
+# ----- 并发 -----
+max_concurrency: 8         # HTTP 准入；与池对齐，避免过多空等线程
+worker_pool_size: 4        # 常驻引擎进程数（真实并行上限）
+case_parallelism: 4        # 单次多测例默认并行度（≤ worker_pool_size）
+batch_parallelism: 2       # 批量提交级并行
+borrow_timeout: 30.0       # 借 worker 超时（秒）
+max_queue_wait_seconds: 0.0
+allow_emergency_worker: false  # 容器内禁止应急 fork，避免资源打满
+request_timeout: 0.0       # 0=不额外限制引擎 RPC 超时
+
+# ----- 输出 -----
+capture_output_limit: 1048576
+inline_output_limit: 65536
+output_preview_bytes: 4096
+
+# ----- 路径（容器可写临时盘）-----
+workspace_root: "/tmp/spark-sandbox"
+file_store_root: "/tmp/spark-sandbox-files"
+file_store_max_bytes: 536870912      # 文件仓总容量 512MiB
+file_store_ttl_seconds: 3600         # 文件默认 1 小时过期
+
+# ----- 上传限制 -----
+upload_max_file_bytes: 16777216                 # 单文件 16MiB
+upload_max_batch_files: 32
+upload_max_bundle_bytes: 67108864               # 测例包 64MiB
+upload_max_multipart_files: 32
+upload_max_multipart_total_bytes: 67108864
+
+# ----- 编译缓存 -----
+compile_cache_root: "/tmp/spark-sandbox-ccache"
+compile_cache_max_bytes: 536870912
+compile_cache_ttl_seconds: 3600
+compile_cache_enabled: true
+
+enable_metrics: true
+# 镜像内引擎固定路径（构建时 COPY 到此）
+binary: "/usr/local/bin/sparksandbox"
+
+# ----- 隔离：容器内默认全开（需 privileged + cgroupns=host）-----
+isolation:
+  enable_namespaces: true    # 启用 Linux namespaces
+  isolate_network: true      # 独立网络命名空间
+  isolate_ipc: true          # 独立 IPC
+  isolate_uts: true          # 独立 hostname
+  private_mounts: true       # mount private
+  rootfs_path: ""            # 空=不使用完整 rootfs pivot
+  use_pivot_root: true
+  bind_workspace: true       # 绑定本次工作区
+  bind_mounts: []
+
+cgroup:
+  enabled: true              # 启用内存/进程数限制
+  version: "auto"            # 自动探测 cgroup v1/v2
+  base_path: "/sys/fs/cgroup/spark-sandbox"
+
+# 默认运行/编译 limits（省略时 compile 使用服务端内建 10s/15s，勿落入 1s 运行默认）
+default_limits:
+  cpu_time_ms: 1000
+  real_time_ms: 3000
+  memory_bytes: 268435456
+  stack_bytes: 134217728
+  processes: 32
+  output_bytes: 1048576
+
+default_compile_limits:
+  cpu_time_ms: 10000
+  real_time_ms: 15000
+  memory_bytes: 536870912
+  stack_bytes: 134217728
+  processes: -1
+  output_bytes: 8388608
+
+# languages_file: configs/languages.yaml
+
+enabled_languages:
+  - c11
+  - cpp17
+  - python3
+  - java17
+  - go
+  - nodejs
+  - rust
+  - sql_sqlite

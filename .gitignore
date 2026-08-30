@@ -1,0 +1,10 @@
+build/
+dist/
+*.egg-info/
+*.o
+*.out
+__pycache__/
+.pytest_cache/
+*.pyc
+.venv/
+.codegraph

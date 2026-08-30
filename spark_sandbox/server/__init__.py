@@ -1,0 +1,57 @@
+"""FastAPI 应用工厂：生命周期内挂载 Orchestrator。
+
+Copyright (c) 2026 SparkSandbox
+Author: Charlie
+"""
+
+from __future__ import annotations
+
+import time
+from contextlib import asynccontextmanager
+from typing import AsyncIterator
+
+from fastapi import FastAPI
+
+from spark_sandbox import __version__
+from spark_sandbox.config import ServerConfig, load_config
+from spark_sandbox.orchestrator import Orchestrator
+from spark_sandbox.server.routes import router
+
+
+def create_app(config: ServerConfig | None = None) -> FastAPI:
+    """根据配置创建 FastAPI 应用，并在 lifespan 中启停编排器。"""
+    cfg = config or load_config()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        orch = Orchestrator(cfg)
+        app.state.orchestrator = orch
+        app.state.auth_token = cfg.auth_token
+        app.state.enable_metrics = cfg.enable_metrics
+        app.state.started_at = time.time()
+        try:
+            yield
+        finally:
+            orch.close()
+
+    app = FastAPI(
+        title="SparkSandbox",
+        version=__version__,
+        description="SparkSandbox HTTP 代码执行服务",
+        lifespan=lifespan,
+    )
+    app.include_router(router)
+
+    @app.get("/")
+    async def root() -> dict[str, str]:
+        """根路径：返回服务名、版本与文档入口。"""
+        return {
+            "name": "SparkSandbox",
+            "version": __version__,
+            "docs": "/docs",
+        }
+
+    return app
+
+
+app = create_app()
