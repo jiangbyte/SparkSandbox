@@ -96,6 +96,9 @@ languages:
         - "TMPDIR={workspace}"
       seccomp: none
       memory_limit_check_only: true
+      # JVM 线程多，默认 processes=32 并发下易误杀
+      limits:
+        processes: -1
 
   - id: go
     label: Go
@@ -126,7 +129,8 @@ languages:
       seccomp: node
       memory_limit_check_only: true
 
-  # 示例：默认不启用；启用需装 rustc，并加入 enabled_languages
+  # 启用需装 rustc，并加入 enabled_languages
+  # rustc 链接产物易超过默认 8MiB RLIMIT_FSIZE，须抬高 compile.output_bytes
   - id: rust
     label: Rust
     source_filename: main.rs
@@ -138,6 +142,13 @@ languages:
         - "TMPDIR={workspace}"
         - "CARGO_HOME={workspace}/.cargo"
       seccomp: none
+      limits:
+        cpu_time_ms: 15000
+        real_time_ms: 20000
+        memory_bytes: 1073741824
+        stack_bytes: 134217728
+        processes: -1
+        output_bytes: 134217728
     run:
       argv: ["{exe}"]
       env: []
