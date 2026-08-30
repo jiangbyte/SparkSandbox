@@ -55,26 +55,94 @@
 
 ## Docker
 
-两层镜像：工具链在 **base**，日常改代码只重建 **server**。
+两层镜像：工具链在 **base**，日常改代码只重建 **server**。容器需 `--privileged --cgroupns=host`（namespace + cgroup）。
+
+### 构建 base（语言工具链，一般只需一次）
 
 ```bash
-# 一次：python3 / gcc / g++ / jdk17 / go / node / rustc / sqlite3 / libseccomp2
 bash scripts/build_base.sh
-# 默认标签 spark-sandbox:base；覆盖：BASE_IMAGE=my/base:1 bash scripts/build_base.sh
-
-docker build --pull=false --build-arg BASE_IMAGE=spark-sandbox:base \
-  -f scripts/Dockerfile.server -t spark-sandbox:server .
-
-# 生产隔离需要特权 + 宿主机 cgroup 命名空间
-docker run --rm --privileged --cgroupns=host -p 8080:8080 spark-sandbox:server
+# 默认标签 spark-sandbox:base
+# 覆盖标签：BASE_IMAGE=my/base:1 bash scripts/build_base.sh
+# 强制拉取 debian 基础层：PULL=1 bash scripts/build_base.sh
 ```
 
-镜像内：`SPARK_SANDBOX_BINARY=/usr/local/bin/sparksandbox`，`SPARK_SANDBOX_CONFIG=/app/configs/docker.yaml`。
+### 构建 server（引擎 + Python 编排 + 配置）
 
-一键 e2e（无 base 时会先构建）：
+```bash
+docker build --pull=false \
+  --build-arg BASE_IMAGE=spark-sandbox:base \
+  -f scripts/Dockerfile.server \
+  -t spark-sandbox:server .
+```
+
+### 启动常驻容器
+
+```bash
+docker rm -f spark-sandbox 2>/dev/null || true
+docker run -d --name spark-sandbox \
+  --privileged --cgroupns=host \
+  -p 8080:8080 \
+  spark-sandbox:server
+
+# 健康检查
+curl -fsS http://127.0.0.1:8080/v1/health
+```
+
+镜像内默认：`SPARK_SANDBOX_BINARY=/usr/local/bin/sparksandbox`，`SPARK_SANDBOX_CONFIG=/app/configs/docker.yaml`（隔离开、多语言含 rust / sql_sqlite）。
+
+开启 HMAC 验签示例：
+
+```bash
+docker run -d --name spark-sandbox \
+  --privileged --cgroupns=host \
+  -p 8080:8080 \
+  -e SPARK_SANDBOX_SIGNING_ENABLED=1 \
+  -e SPARK_SANDBOX_SIGNING_SECRET='your-long-random-secret' \
+  spark-sandbox:server
+```
+
+### 一键 e2e（构建 → 临时容器 → 测完清理）
+
+在仓库根目录（需本机 `.venv` 与 `pytest`）：
 
 ```bash
 bash scripts/docker_e2e.sh
+```
+
+会依次：必要时构建 base → 构建 `spark-sandbox:server` → 在 `:18080` 起临时容器 → 跑 capability / security / 全语言 smoke / 语言 bench / HTTP bench → 写报告到 `/tmp/spark-sandbox-e2e` → **删除临时容器**。
+
+常用环境变量：
+
+| 变量 | 默认 | 含义 |
+|------|------|------|
+| `SKIP_BUILD=1` | `0` | 跳过构建，直接用已有 `spark-sandbox:server` |
+| `BUILD_BASE=1` | `0` | 强制重建 base |
+| `HOST_PORT` | `18080` | 宿主机映射端口 |
+| `IMAGE` | `spark-sandbox:server` | server 镜像名 |
+| `BASE_IMAGE` | `spark-sandbox:base` | base 镜像名 |
+| `REPORT_DIR` | `/tmp/spark-sandbox-e2e` | 报告目录 |
+
+示例：镜像已就绪只跑测试：
+
+```bash
+SKIP_BUILD=1 bash scripts/docker_e2e.sh
+```
+
+### 对已启动服务单独测
+
+服务在 `http://127.0.0.1:8080`（或 e2e 的 `18080`）时：
+
+```bash
+export PYTHONPATH=.
+export SPARK_SANDBOX_BASE_URL=http://127.0.0.1:8080
+# 若容器开启了验签：
+# export SPARK_SANDBOX_SIGNING_SECRET='your-long-random-secret'
+
+.venv/bin/python -m pytest tests/test_capability_suite.py -v
+.venv/bin/python -m pytest tests/test_security_boundaries.py -v
+.venv/bin/python scripts/smoke_languages.py
+.venv/bin/python scripts/bench_languages.py --count 24 --concurrency 4 --out /tmp/bench_langs.json
+.venv/bin/python scripts/bench_http.py --count 40 --concurrency 8 --out /tmp/bench.json
 ```
 
 ## 本地开发
