@@ -1,5 +1,7 @@
 # SparkSandbox
 
+[English](README.md) | [中文](README.zh-CN.md)
+
 ![Version](https://img.shields.io/badge/version-0.1.1-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![Platform](https://img.shields.io/badge/platform-Linux-lightgrey)
@@ -7,68 +9,68 @@
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-0.110%2B-009688?logo=fastapi&logoColor=white)
 
-隔离执行用户代码的 **HTTP 服务**（非对外 SDK）：自行部署后，对接方用任意语言发 HTTP 完成编译/运行，并按需自行实现 HMAC 验签。返回 stdout、stderr、资源用量与执行状态；支持多测例、checker、interactive pipeline、文件仓与 SSE。
+An **HTTP service** for isolated user-code execution (not a public SDK): after you deploy it, callers use any language to send HTTP requests for compile/run, and implement HMAC verification themselves if needed. Responses include stdout, stderr, resource usage, and execution status; supports multi-case runs, checkers, interactive pipelines, a file store, and SSE.
 
-**不提供对外客户端/SDK**；仓库内 Python 模块与脚本仅用于本仓库开发与测试。
+**No public client/SDK is provided**; Python modules and scripts in this repo are for development and testing only.
 
-| 层 | 实现 | 职责 |
-|----|------|------|
-| 引擎 | C++20 `sparksandbox`（`src/`） | namespaces、cgroup、seccomp、fork/wait、状态分类、interactive |
-| 编排 | FastAPI `spark_sandbox` | HTTP、语言表、worker 池、CompileCache、FileStore、多测例并行 |
+| Layer | Implementation | Role |
+|-------|----------------|------|
+| Engine | C++20 `sparksandbox` (`src/`) | namespaces, cgroup, seccomp, fork/wait, status classification, interactive |
+| Orchestration | FastAPI `spark_sandbox` | HTTP, language table, worker pool, CompileCache, FileStore, multi-case parallelism |
 
-运行时路径：`routes` → `Orchestrator.run_limited` → `SandboxWorkerPool.borrow` → 常驻 `sparksandbox worker`（NDJSON：`judge` / `interactive`）。
+Runtime path: `routes` → `Orchestrator.run_limited` → `SandboxWorkerPool.borrow` → long-lived `sparksandbox worker` (NDJSON: `judge` / `interactive`).
 
-## 执行状态
+## Execution status
 
-与 `spark_sandbox.types.Status` / 引擎分类一致：
+Aligned with `spark_sandbox.types.Status` / engine classification:
 
-| 值 | 含义 |
-|----|------|
-| `succeeded` | 正常结束 |
-| `compile_failed` | 编译失败 |
-| `runtime_error` | 运行异常 |
-| `time_limit_exceeded` | 超时 |
-| `memory_limit_exceeded` | 超内存 |
-| `output_limit_exceeded` | 输出超限 |
-| `security_violation` | seccomp / 安全策略拦截 |
-| `internal_error` | 内部错误 |
+| Value | Meaning |
+|-------|---------|
+| `succeeded` | Completed normally |
+| `compile_failed` | Compile failed |
+| `runtime_error` | Runtime error |
+| `time_limit_exceeded` | Timed out |
+| `memory_limit_exceeded` | Out of memory |
+| `output_limit_exceeded` | Output limit exceeded |
+| `security_violation` | Blocked by seccomp / security policy |
+| `internal_error` | Internal error |
 
-进程结果另含 `stage`：`none` / `compile` / `run`。
+Process results also include `stage`: `none` / `compile` / `run`.
 
-## 语言
+## Languages
 
-命令、环境变量与 seccomp 名在 [`configs/languages.yaml`](configs/languages.yaml)；对外暴露由各服务 YAML 的 `enabled_languages` 决定。
+Commands, environment variables, and seccomp names live in [`configs/languages.yaml`](configs/languages.yaml); which languages are exposed is controlled by each service YAML’s `enabled_languages`.
 
-| 配置 | 启用 KEY |
-|------|----------|
-| `default.yaml` / `dev.yaml` / 代码默认 | `c11` `cpp17` `python3` `java17` `go` `nodejs` |
-| `docker.yaml`（容器默认） | 上述 + `rust` `sql_sqlite` |
-| YAML 已定义、默认未启用 | `sql_mysql` `sql_sqlserver`（需客户端；请求 `variables` 注入连接参数） |
+| Config | Enabled KEYs |
+|--------|--------------|
+| `default.yaml` / `dev.yaml` / code defaults | `c11` `cpp17` `python3` `java17` `go` `nodejs` |
+| `docker.yaml` (container default) | above + `rust` `sql_sqlite` |
+| Defined in YAML, not enabled by default | `sql_mysql` `sql_sqlserver` (need clients; inject connection params via request `variables`) |
 
-引擎已注册 seccomp 名：`none`、`c_cpp`、`c_cpp_file_io`、`general`、`golang`、`node`、`sql_client`（`none` 表示不装过滤器）。
+Seccomp names registered in the engine: `none`, `c_cpp`, `c_cpp_file_io`, `general`, `golang`, `node`, `sql_client` (`none` means no filter).
 
-### 添加语言
+### Adding a language
 
-1. 在 `languages.yaml` 增加条目，`compile.seccomp` / `run.seccomp` 填已注册名。
-2. 不够则在 `src/seccomp/profiles/` 注册新族并重编引擎（已注册名见上；YAML 只能引用已注册名）。
-3. 把 KEY 写入目标配置的 `enabled_languages`；主机或 base 镜像安装对应工具链。
+1. Add an entry in `languages.yaml`; set `compile.seccomp` / `run.seccomp` to a registered name.
+2. If that is not enough, register a new family under `src/seccomp/profiles/` and rebuild the engine (YAML may only reference registered names).
+3. Add the KEY to the target config’s `enabled_languages`; install the toolchain on the host or base image.
 
-远程 SQL 语言设 `isolate_network: false`；连接用请求体 `variables`：`db_host` `db_port` `db_user` `db_password` `db_name`。
+For remote SQL languages set `isolate_network: false`; pass connection params in the request body `variables`: `db_host` `db_port` `db_user` `db_password` `db_name`.
 
 ## Docker
 
-两层镜像：工具链在 **base**，日常改代码只重建 **server**。容器需 `--privileged --cgroupns=host`（namespace + cgroup）。
+Two-layer images: toolchains in **base**; day-to-day code changes only rebuild **server**. Containers need `--privileged --cgroupns=host` (namespace + cgroup).
 
-### 构建 base（语言工具链，一般只需一次）
+### Build base (language toolchains; usually once)
 
 ```bash
 bash scripts/build_base.sh
-# 默认标签 spark-sandbox:base
-# 覆盖标签：BASE_IMAGE=my/base:1 bash scripts/build_base.sh
-# 强制拉取 debian 基础层：PULL=1 bash scripts/build_base.sh
+# Default tag: spark-sandbox:base
+# Override tag: BASE_IMAGE=my/base:1 bash scripts/build_base.sh
+# Force-pull debian base layer: PULL=1 bash scripts/build_base.sh
 ```
 
-### 构建 server（引擎 + Python 编排 + 配置）
+### Build server (engine + Python orchestration + configs)
 
 ```bash
 docker build --pull=false \
@@ -77,7 +79,7 @@ docker build --pull=false \
   -t spark-sandbox:server .
 ```
 
-### 启动常驻容器
+### Run a long-lived container
 
 ```bash
 docker rm -f spark-sandbox 2>/dev/null || true
@@ -86,13 +88,13 @@ docker run -d --name spark-sandbox \
   -p 8080:8080 \
   spark-sandbox:server
 
-# 健康检查
+# Health check
 curl -fsS http://127.0.0.1:8080/v1/health
 ```
 
-镜像内默认：`SPARK_SANDBOX_BINARY=/usr/local/bin/sparksandbox`，`SPARK_SANDBOX_CONFIG=/app/configs/docker.yaml`（隔离开、多语言含 rust / sql_sqlite）。
+Image defaults: `SPARK_SANDBOX_BINARY=/usr/local/bin/sparksandbox`, `SPARK_SANDBOX_CONFIG=/app/configs/docker.yaml` (isolation on; languages include rust / sql_sqlite).
 
-开启 HMAC 验签示例：
+Example with HMAC signing enabled:
 
 ```bash
 docker run -d --name spark-sandbox \
@@ -103,41 +105,41 @@ docker run -d --name spark-sandbox \
   spark-sandbox:server
 ```
 
-### 一键 e2e（构建 → 临时容器 → 测完清理）
+### One-shot e2e (build → ephemeral container → cleanup)
 
-在仓库根目录（需本机 `.venv` 与 `pytest`）：
+From the repo root (needs local `.venv` and `pytest`):
 
 ```bash
 bash scripts/docker_e2e.sh
 ```
 
-会依次：必要时构建 base → 构建 `spark-sandbox:server` → 在 `:18080` 起临时容器 → 跑 capability / security / 全语言 smoke / 语言 bench / HTTP bench → 写报告到 `/tmp/spark-sandbox-e2e` → **删除临时容器**。
+Sequence: build base if needed → build `spark-sandbox:server` → start a temporary container on `:18080` → run capability / security / all-language smoke / language bench / HTTP bench → write reports to `/tmp/spark-sandbox-e2e` → **remove the temporary container**.
 
-常用环境变量：
+Common environment variables:
 
-| 变量 | 默认 | 含义 |
-|------|------|------|
-| `SKIP_BUILD=1` | `0` | 跳过构建，直接用已有 `spark-sandbox:server` |
-| `BUILD_BASE=1` | `0` | 强制重建 base |
-| `HOST_PORT` | `18080` | 宿主机映射端口 |
-| `IMAGE` | `spark-sandbox:server` | server 镜像名 |
-| `BASE_IMAGE` | `spark-sandbox:base` | base 镜像名 |
-| `REPORT_DIR` | `/tmp/spark-sandbox-e2e` | 报告目录 |
+| Variable | Default | Meaning |
+|----------|---------|---------|
+| `SKIP_BUILD=1` | `0` | Skip build; use existing `spark-sandbox:server` |
+| `BUILD_BASE=1` | `0` | Force rebuild base |
+| `HOST_PORT` | `18080` | Host port mapping |
+| `IMAGE` | `spark-sandbox:server` | Server image name |
+| `BASE_IMAGE` | `spark-sandbox:base` | Base image name |
+| `REPORT_DIR` | `/tmp/spark-sandbox-e2e` | Report directory |
 
-示例：镜像已就绪只跑测试：
+Example: image already built, tests only:
 
 ```bash
 SKIP_BUILD=1 bash scripts/docker_e2e.sh
 ```
 
-### 对已启动服务单独测
+### Test against an already running service
 
-服务在 `http://127.0.0.1:8080`（或 e2e 的 `18080`）时：
+When the service is at `http://127.0.0.1:8080` (or e2e’s `18080`):
 
 ```bash
 export PYTHONPATH=.
 export SPARK_SANDBOX_BASE_URL=http://127.0.0.1:8080
-# 若容器开启了验签：
+# If the container has signing enabled:
 # export SPARK_SANDBOX_SIGNING_SECRET='your-long-random-secret'
 
 .venv/bin/python -m pytest tests/test_capability_suite.py -v
@@ -147,9 +149,9 @@ export SPARK_SANDBOX_BASE_URL=http://127.0.0.1:8080
 .venv/bin/python scripts/bench_http.py --count 40 --concurrency 8 --out /tmp/bench.json
 ```
 
-## 本地开发
+## Local development
 
-依赖：Linux（推荐 WSL）+ `g++`（C++20）+ `libseccomp` + `pkg-config` + Python 3.10+。
+Requirements: Linux (WSL recommended) + `g++` (C++20) + `libseccomp` + `pkg-config` + Python 3.10+.
 
 ```bash
 make
@@ -160,95 +162,95 @@ export PYTHONPATH=.
 .venv/bin/python -m spark_sandbox --host 127.0.0.1 --port 8080
 ```
 
-或 `make run`（默认 `configs/dev.yaml`）。
+Or `make run` (defaults to `configs/dev.yaml`).
 
-`dev.yaml` 关闭 `isolation.enable_namespaces` 与 `cgroup.enabled`，便于无特权开发；引擎仍可按语言安装 seccomp。也可用 `SPARK_SANDBOX_DISABLE_ISOLATION=1` 强制关隔离。
+`dev.yaml` disables `isolation.enable_namespaces` and `cgroup.enabled` for unprivileged development; the engine can still install seccomp per language. You can also force-disable isolation with `SPARK_SANDBOX_DISABLE_ISOLATION=1`.
 
 ## API
 
-完整传参 / 出参 / 配置见 **[`docs/api.md`](docs/api.md)**（含 Limits、`result_policy`、multipart、文件仓、SSE、exec）。  
-下面为速查；约定：**仅 GET / POST**（删除用 `POST /v1/files/delete`）。
+Full request/response/config docs: **[`docs/api.md`](docs/api.md)** (Limits, `result_policy`, multipart, file store, SSE, exec).  
+Quick reference below. Convention: **GET / POST only** (delete via `POST /v1/files/delete`).
 
-### 请求验签（可选，可开关）
+### Request signing (optional, toggleable)
 
-由配置控制，与静态 token / Bearer **无关**：
+Controlled by config; unrelated to static tokens / Bearer:
 
-| 配置 / 环境变量 | 默认 | 含义 |
-|-----------------|------|------|
-| `signing_enabled` / `SPARK_SANDBOX_SIGNING_ENABLED` | `false` | 是否强制验签 |
-| `signing_secret` / `SPARK_SANDBOX_SIGNING_SECRET` | `""` | HMAC 密钥；**开启时必填**，否则进程拒绝启动 |
-| `auth_skew_seconds` / `SPARK_SANDBOX_AUTH_SKEW_SECONDS` | `300` | `X-Spark-Timestamp` 允许与服务器时钟偏差（秒） |
+| Config / env | Default | Meaning |
+|--------------|---------|---------|
+| `signing_enabled` / `SPARK_SANDBOX_SIGNING_ENABLED` | `false` | Require signing |
+| `signing_secret` / `SPARK_SANDBOX_SIGNING_SECRET` | `""` | HMAC secret; **required when enabled**, otherwise the process refuses to start |
+| `auth_skew_seconds` / `SPARK_SANDBOX_AUTH_SKEW_SECONDS` | `300` | Allowed clock skew for `X-Spark-Timestamp` (seconds) |
 
-| `signing_enabled` | 行为 |
-|-------------------|------|
-| `false` | **所有接口都不验签**（即使配了 `signing_secret` 也不校验） |
-| `true` | 下表「须验签」的接口必须带齐合法签名头，否则 **401**；「公开」接口仍可不带 |
+| `signing_enabled` | Behavior |
+|-------------------|----------|
+| `false` | **No route verifies signatures** (even if `signing_secret` is set) |
+| `true` | Routes marked “must sign” below require valid signature headers or **401**; public routes remain unsigned |
 
-#### 开启后：哪些请求必须带验签
+#### When enabled: which requests must be signed
 
-**须验签**（缺头 / 签名错误 / 时间戳超窗 / nonce 重放 → 401）：
+**Must sign** (missing headers / bad signature / timestamp out of window / nonce replay → 401):
 
-| 方法 | 路径 | 说明 |
-|------|------|------|
-| POST | `/v1/run` | 单次编译运行 |
-| POST | `/v1/run/stream` | SSE 流式运行 |
-| POST | `/v1/run_cases` | 多测例 |
-| POST | `/v1/run_cases/batch` | 批量多测例 |
+| Method | Path | Description |
+|--------|------|-------------|
+| POST | `/v1/run` | Single compile/run |
+| POST | `/v1/run/stream` | SSE streaming run |
+| POST | `/v1/run_cases` | Multi-case |
+| POST | `/v1/run_cases/batch` | Batched multi-case |
 | POST | `/v1/run_pipeline` | checker / interactive |
-| POST | `/v1/exec` | 底层命令序列 |
-| GET | `/v1/files` | 文件仓列表（GET 也要签） |
-| POST | `/v1/files` | 单文件上传 |
-| POST | `/v1/files/batch` | 批量上传 |
-| POST | `/v1/files/bundle` | 测例包上传 |
-| GET | `/v1/files/{file_id}` | 下载 |
-| POST | `/v1/files/delete` | 删除 |
+| POST | `/v1/exec` | Low-level command sequence |
+| GET | `/v1/files` | File-store list (GET also signs) |
+| POST | `/v1/files` | Single file upload |
+| POST | `/v1/files/batch` | Batch upload |
+| POST | `/v1/files/bundle` | Case-bundle upload |
+| GET | `/v1/files/{file_id}` | Download |
+| POST | `/v1/files/delete` | Delete |
 
-**公开、不要求验签**（开启验签后也可裸调）：
+**Public (no signing required)** even when signing is on:
 
-| 方法 | 路径 | 说明 |
-|------|------|------|
-| GET | `/` | 服务名 / 文档入口 |
-| GET | `/v1/health` | 健康与池统计 |
-| GET | `/v1/version` | 版本 |
-| GET | `/v1/languages` | 已启用语言 |
-| GET | `/v1/metrics` | Prometheus（`enable_metrics=false` 时 404） |
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/` | Service name / docs entry |
+| GET | `/v1/health` | Health and pool stats |
+| GET | `/v1/version` | Version |
+| GET | `/v1/languages` | Enabled languages |
+| GET | `/v1/metrics` | Prometheus (`enable_metrics=false` → 404) |
 
-根因：上述受保护路由均挂了 `Depends(verify_auth)`；公开路由未挂。
+Protected routes use `Depends(verify_auth)`; public routes do not.
 
-#### 签名头与算法
+#### Signature headers and algorithm
 
-每次**须验签**的请求都要带：
+Every **must-sign** request needs:
 
-| Header | 含义 |
-|--------|------|
-| `X-Spark-Timestamp` | Unix 秒（UTC）；须在 `auth_skew_seconds` 内 |
-| `X-Spark-Nonce` | 一次性随机串（建议 UUID）；同一 nonce 在 TTL 内不可复用 |
-| `X-Spark-Signature` | `hex(HMAC-SHA256(signing_secret, canonical))`（小写 hex） |
+| Header | Meaning |
+|--------|---------|
+| `X-Spark-Timestamp` | Unix seconds (UTC); must be within `auth_skew_seconds` |
+| `X-Spark-Nonce` | One-time random string (UUID recommended); same nonce cannot be reused within TTL |
+| `X-Spark-Signature` | `hex(HMAC-SHA256(signing_secret, canonical))` (lowercase hex) |
 
-**Canonical string**（两行，中间一个 `\n`）：
+**Canonical string** (two lines, one `\n` between):
 
 ```
 {timestamp}
 {nonce}
 ```
 
-`timestamp` / `nonce` 须与请求头字符串完全一致。  
-验签只证明持有密钥 + 新鲜度/防重放，**不绑定** METHOD、PATH、body；请求体完整性由链路或业务自行保证。
+`timestamp` / `nonce` must match the header strings exactly.  
+Signing proves possession of the secret plus freshness/anti-replay; it does **not** bind METHOD, PATH, or body—request-body integrity is up to the transport or your application.
 
-`Authorization` 等头**不参与、也不替代**验签；仅带 Bearer 仍会 401。
+`Authorization` and similar headers do **not** participate in or replace signing; Bearer alone still yields 401.
 
-#### 调用示例
+#### Call examples
 
-对接方自行构造 HTTP 与验签（以下为参考实现，非官方 SDK）。
+Callers construct HTTP and signing themselves (reference only; not an official SDK).
 
-`signing_enabled=false` 时无需验签头：
+When `signing_enabled=false`, no signature headers:
 
 ```bash
 curl -s http://127.0.0.1:8080/v1/run -H 'Content-Type: application/json' \
   -d '{"language":"python3","code":"print(input())","stdin":"hi"}'
 ```
 
-`signing_enabled=true` 时自行加签：
+When `signing_enabled=true`, sign yourself:
 
 ```python
 import hmac
@@ -274,19 +276,19 @@ headers = {
 httpx.post("http://127.0.0.1:8080/v1/run", content=body, headers=headers)
 ```
 
-### 主动心跳上报（可选）
+### Outbound heartbeat (optional)
 
-沙箱可按间隔**主动**向业务方 URL 发 `POST`（不是入站 `/v1/heartbeat`）。默认关闭。
+The sandbox can **actively** POST to a caller URL on an interval (not an inbound `/v1/heartbeat`). Off by default.
 
-| 配置 / 环境变量 | 默认 | 含义 |
-|-----------------|------|------|
-| `heartbeat_enabled` / `SPARK_SANDBOX_HEARTBEAT_ENABLED` | `false` | 总开关 |
-| `heartbeat_url` / `SPARK_SANDBOX_HEARTBEAT_URL` | `""` | 接收心跳的完整 URL |
-| `heartbeat_interval_seconds` / `SPARK_SANDBOX_HEARTBEAT_INTERVAL_SECONDS` | `30` | 间隔（秒，最小 5） |
+| Config / env | Default | Meaning |
+|--------------|---------|---------|
+| `heartbeat_enabled` / `SPARK_SANDBOX_HEARTBEAT_ENABLED` | `false` | Master switch |
+| `heartbeat_url` / `SPARK_SANDBOX_HEARTBEAT_URL` | `""` | Full URL that receives heartbeats |
+| `heartbeat_interval_seconds` / `SPARK_SANDBOX_HEARTBEAT_INTERVAL_SECONDS` | `30` | Interval (seconds, minimum 5) |
 
-开启时须同时配置非空 `heartbeat_url` 与 `signing_secret`，否则进程拒绝启动。心跳**始终加签**（三个 `X-Spark-*` 头），且 **body 始终 AES-256-GCM 加密**（密钥由同一 `signing_secret` 派生），与入站 `signing_enabled` 无关。失败只打日志，不拖垮主服务。
+When enabled, both a non-empty `heartbeat_url` and `signing_secret` are required or the process refuses to start. Heartbeats are **always signed** (three `X-Spark-*` headers) and the **body is always AES-256-GCM encrypted** (key derived from the same `signing_secret`), independent of inbound `signing_enabled`. Failures are logged only and do not take down the main service.
 
-线上请求体仅为密文信封（看不到节点/资源等明文）：
+On the wire the body is only a ciphertext envelope (no plaintext node/resource fields):
 
 ```json
 {
@@ -297,14 +299,14 @@ httpx.post("http://127.0.0.1:8080/v1/run", content=body, headers=headers)
 }
 ```
 
-**解密（接收方）**
+**Decrypt (receiver)**
 
-1. （推荐）校验三个 `X-Spark-*` 头（算法同入站验签）。
-2. AES 密钥：`SHA256("spark-sandbox-heartbeat-aes256-v1" || 0x00 || utf8(signing_secret))`（32 字节）。
-3. AAD = `utf8(X-Spark-Timestamp)`（须与请求头完全一致）。
-4. `AES-256-GCM` 解密 `iv` + `ciphertext`，得到 UTF-8 JSON 明文。
+1. (Recommended) Verify the three `X-Spark-*` headers (same algorithm as inbound signing).
+2. AES key: `SHA256("spark-sandbox-heartbeat-aes256-v1" || 0x00 || utf8(signing_secret))` (32 bytes).
+3. AAD = `utf8(X-Spark-Timestamp)` (must match the header exactly).
+4. Decrypt with `AES-256-GCM` using `iv` + `ciphertext` to get UTF-8 JSON plaintext.
 
-明文字段示例（解密后，与加密前完整一致）：
+Example plaintext fields (after decrypt; identical to pre-encrypt):
 
 ```json
 {
@@ -368,9 +370,9 @@ httpx.post("http://127.0.0.1:8080/v1/run", content=body, headers=headers)
 }
 ```
 
-加密只包一层信封，**不删减字段**；`pool` / `compile_cache` 与 `GET /v1/health` 同结构；`languages` 与 `GET /v1/languages` 同结构。无密钥无法读明文。
+Encryption wraps one envelope only and **does not drop fields**; `pool` / `compile_cache` match `GET /v1/health`; `languages` matches `GET /v1/languages`. Without the key you cannot read plaintext.
 
-Python 解密参考（非 SDK）：
+Python decrypt reference (not an SDK):
 
 ```python
 import base64, hashlib, json
@@ -384,97 +386,97 @@ def decrypt_heartbeat(secret: str, envelope: dict, timestamp_header: str) -> dic
     return json.loads(pt)
 ```
 
-### 接口一览
+### Endpoint overview
 
-表中「验签」列：仅在 `signing_enabled=true` 时生效。
+The “Sign” column applies only when `signing_enabled=true`.
 
-| 方法 | 路径 | 验签 | 作用 |
-|------|------|------|------|
-| GET | `/v1/health` | 否 | 健康；含 `pool`、`compile_cache` 统计 |
-| GET | `/v1/version` | 否 | `name` + `version` |
-| GET | `/v1/languages` | 否 | `keys` + 公开元数据 |
-| GET | `/v1/metrics` | 否 | Prometheus 文本（`enable_metrics=false` 时 404） |
-| POST | `/v1/run` | **是** | 单次编译运行（字段 `code`） |
-| POST | `/v1/run/stream` | **是** | SSE 流式（见下） |
-| POST | `/v1/run_cases` | **是** | 多测例（字段 `source`；可选 `checker`） |
-| POST | `/v1/run_cases/batch` | **是** | `submissions[]` 提交级有界并行 |
-| POST | `/v1/run_pipeline` | **是** | `mode=checker` \| `interactive` |
-| POST | `/v1/exec` | **是** | 底层顺序执行多条命令 |
-| GET | `/v1/files` | **是** | 文件仓元数据列表 |
-| POST | `/v1/files` | **是** | 单文件上传 |
-| POST | `/v1/files/batch` | **是** | 批量上传 |
-| POST | `/v1/files/bundle` | **是** | 测例包 zip/tar → 解包入库 |
-| GET | `/v1/files/{file_id}` | **是** | 下载 |
-| POST | `/v1/files/delete` | **是** | 删除（body: `file_id`） |
+| Method | Path | Sign | Purpose |
+|--------|------|------|---------|
+| GET | `/v1/health` | No | Health; includes `pool`, `compile_cache` stats |
+| GET | `/v1/version` | No | `name` + `version` |
+| GET | `/v1/languages` | No | `keys` + public metadata |
+| GET | `/v1/metrics` | No | Prometheus text (`enable_metrics=false` → 404) |
+| POST | `/v1/run` | **Yes** | Single compile/run (field `code`) |
+| POST | `/v1/run/stream` | **Yes** | SSE stream (see below) |
+| POST | `/v1/run_cases` | **Yes** | Multi-case (field `source`; optional `checker`) |
+| POST | `/v1/run_cases/batch` | **Yes** | Bounded parallelism over `submissions[]` |
+| POST | `/v1/run_pipeline` | **Yes** | `mode=checker` \| `interactive` |
+| POST | `/v1/exec` | **Yes** | Run multiple commands in order |
+| GET | `/v1/files` | **Yes** | File-store metadata list |
+| POST | `/v1/files` | **Yes** | Single upload |
+| POST | `/v1/files/batch` | **Yes** | Batch upload |
+| POST | `/v1/files/bundle` | **Yes** | Case-bundle zip/tar → unpack into store |
+| GET | `/v1/files/{file_id}` | **Yes** | Download |
+| POST | `/v1/files/delete` | **Yes** | Delete (body: `file_id`) |
 
-多数执行接口支持 JSON 或 **multipart**（表单字段 `payload` = JSON + 文件字段）；验签不绑定 body。
+Most execution endpoints accept JSON or **multipart** (form field `payload` = JSON + file fields); signing does not bind the body.
 
 ### `/v1/run`
 
-主要请求字段：`language` `code` `stdin` `files` `fetch_files` `limits` `compile_limits` `result_policy` `output_mode` `max_stdout_bytes` `max_stderr_bytes` `session_id` `variables`。
+Main request fields: `language` `code` `stdin` `files` `fetch_files` `limits` `compile_limits` `result_policy` `output_mode` `max_stdout_bytes` `max_stderr_bytes` `session_id` `variables`.
 
-响应含 `status`、`compile` / `run`（`ProcessResult`）、stdout/stderr（或 `*_file_id` / `*_preview`）、`feedback`、`session_id`。
+Response includes `status`, `compile` / `run` (`ProcessResult`), stdout/stderr (or `*_file_id` / `*_preview`), `feedback`, `session_id`.
 
-### `/v1/run/stream`（SSE）
+### `/v1/run/stream` (SSE)
 
-事件名（`event:`）：`compile_start` → `compile_done` → 运行中 `stdout` / `stderr` → `metrics` → `done`；失败可为 `error`。与 `/run` 共享准入 Semaphore。
+Event names (`event:`): `compile_start` → `compile_done` → during run `stdout` / `stderr` → `metrics` → `done`; failures may be `error`. Shares the admission Semaphore with `/run`.
 
-### 多测例 / pipeline
+### Multi-case / pipeline
 
-- 测例字段：`stdin` `stdin_file_id` `input_file_id` `answer_file_id` `files`；也可 `case_bundle_file_id`
-- `result_policy`：`auto` \| `inline` \| `file_id` \| `summary`（大输出可进 FileStore；响应路径脱敏）
-- `checker` / `interactor`：按规格编译运行，返回进程结果与原始 `exit_code`
-- `interactive`：引擎双向 pipe，两侧结果一并返回
+- Case fields: `stdin` `stdin_file_id` `input_file_id` `answer_file_id` `files`; or `case_bundle_file_id`
+- `result_policy`: `auto` \| `inline` \| `file_id` \| `summary` (large output can go to FileStore; response paths are sanitized)
+- `checker` / `interactor`: compile and run per spec; return process results and raw `exit_code`
+- `interactive`: engine bidirectional pipes; both sides’ results returned together
 
 ```bash
 curl -s http://127.0.0.1:8080/v1/run -H 'Content-Type: application/json' \
   -d '{"language":"python3","code":"print(input())","stdin":"hi"}'
 ```
 
-## 配置
+## Configuration
 
-| 文件 | 用途 |
-|------|------|
-| [`configs/default.yaml`](configs/default.yaml) | 完整默认（注释最全；隔离开） |
-| [`configs/dev.yaml`](configs/dev.yaml) | 本机 / WSL（关 namespaces / cgroup） |
-| [`configs/docker.yaml`](configs/docker.yaml) | 容器（隔离开；多启用 rust / sql_sqlite） |
-| [`configs/languages.yaml`](configs/languages.yaml) | 语言编译 / 运行命令与 seccomp |
+| File | Purpose |
+|------|---------|
+| [`configs/default.yaml`](configs/default.yaml) | Full defaults (richest comments; isolation off) |
+| [`configs/dev.yaml`](configs/dev.yaml) | Local / WSL (namespaces / cgroup off) |
+| [`configs/docker.yaml`](configs/docker.yaml) | Container (isolation on; enables rust / sql_sqlite) |
+| [`configs/languages.yaml`](configs/languages.yaml) | Language compile/run commands and seccomp |
 
-环境变量（见 `spark_sandbox/config.py`，覆盖 YAML）：
+Environment variables (see `spark_sandbox/config.py`; override YAML):
 
-| 变量 | 含义 |
-|------|------|
-| `SPARK_SANDBOX_CONFIG` | 服务 YAML 路径 |
-| `SPARK_SANDBOX_BINARY` | 引擎二进制 |
-| `SPARK_SANDBOX_HOST` / `SPARK_SANDBOX_PORT` | 监听地址 |
-| `SPARK_SANDBOX_SIGNING_ENABLED` | 是否强制 HMAC 验签 |
-| `SPARK_SANDBOX_SIGNING_SECRET` | HMAC 密钥 |
-| `SPARK_SANDBOX_AUTH_SKEW_SECONDS` | 验签时间戳偏差（秒） |
-| `SPARK_SANDBOX_HEARTBEAT_ENABLED` | 是否主动心跳上报 |
-| `SPARK_SANDBOX_HEARTBEAT_URL` | 心跳接收 URL |
-| `SPARK_SANDBOX_HEARTBEAT_INTERVAL_SECONDS` | 心跳间隔（秒，最小 5） |
-| `SPARK_SANDBOX_DISABLE_ISOLATION` | `1` 关 namespaces + cgroup |
-| `SPARK_SANDBOX_MAX_CONCURRENCY` | HTTP 准入并发 |
-| `SPARK_SANDBOX_WORKER_POOL_SIZE` | 常驻 worker 数 |
-| `SPARK_SANDBOX_CASE_PARALLELISM` | 单次多测例并行上限 |
-| `SPARK_SANDBOX_BATCH_PARALLELISM` | batch 提交并行 |
-| `SPARK_SANDBOX_ALLOW_EMERGENCY_WORKER` | 池耗尽时是否临时拉起 worker |
-| `SPARK_SANDBOX_MAX_QUEUE_WAIT_SECONDS` | 借 worker 排队硬超时 |
-| `SPARK_SANDBOX_ENABLE_METRICS` | 是否暴露 `/v1/metrics` |
+| Variable | Meaning |
+|----------|---------|
+| `SPARK_SANDBOX_CONFIG` | Service YAML path |
+| `SPARK_SANDBOX_BINARY` | Engine binary |
+| `SPARK_SANDBOX_HOST` / `SPARK_SANDBOX_PORT` | Listen address |
+| `SPARK_SANDBOX_SIGNING_ENABLED` | Force HMAC signing |
+| `SPARK_SANDBOX_SIGNING_SECRET` | HMAC secret |
+| `SPARK_SANDBOX_AUTH_SKEW_SECONDS` | Signature timestamp skew (seconds) |
+| `SPARK_SANDBOX_HEARTBEAT_ENABLED` | Outbound heartbeat reporting |
+| `SPARK_SANDBOX_HEARTBEAT_URL` | Heartbeat receive URL |
+| `SPARK_SANDBOX_HEARTBEAT_INTERVAL_SECONDS` | Heartbeat interval (seconds, min 5) |
+| `SPARK_SANDBOX_DISABLE_ISOLATION` | `1` disables namespaces + cgroup |
+| `SPARK_SANDBOX_MAX_CONCURRENCY` | HTTP admission concurrency |
+| `SPARK_SANDBOX_WORKER_POOL_SIZE` | Long-lived worker count |
+| `SPARK_SANDBOX_CASE_PARALLELISM` | Per-request multi-case parallelism cap |
+| `SPARK_SANDBOX_BATCH_PARALLELISM` | Batch submission parallelism |
+| `SPARK_SANDBOX_ALLOW_EMERGENCY_WORKER` | Spawn temporary worker when pool is exhausted |
+| `SPARK_SANDBOX_MAX_QUEUE_WAIT_SECONDS` | Hard timeout waiting to borrow a worker |
+| `SPARK_SANDBOX_ENABLE_METRICS` | Expose `/v1/metrics` |
 
-## 测试
+## Testing
 
 ```bash
 export SPARK_SANDBOX_BINARY=./build/sparksandbox
 PYTHONPATH=. .venv/bin/python -m pytest tests/ -q
 
-# 多语言 / 文件 / 并发
+# Multi-language / files / concurrency
 PYTHONPATH=. .venv/bin/python -m pytest tests/test_capability_suite.py -v
 
-# TLE/OLE、路径穿越、fork/网络/写盘等
+# TLE/OLE, path traversal, fork/network/disk writes, etc.
 PYTHONPATH=. .venv/bin/python -m pytest tests/test_security_boundaries.py -v
 
-# 对已启动服务
+# Against a running service
 SPARK_SANDBOX_BASE_URL=http://127.0.0.1:8080 PYTHONPATH=. \
   .venv/bin/python scripts/smoke_languages.py
 SPARK_SANDBOX_BASE_URL=http://127.0.0.1:8080 PYTHONPATH=. \
@@ -483,17 +485,17 @@ PYTHONPATH=. .venv/bin/python scripts/bench_http.py \
   --base-url http://127.0.0.1:8080 --out /tmp/bench.json
 ```
 
-`make test`：编译引擎 + 单元测试 + smoke + HTTP 集成。
+`make test`: build engine + unit tests + smoke + HTTP integration.
 
-## 目录
+## Layout
 
 ```
-configs/           服务与语言 YAML
-include/ src/      C++ 引擎、seccomp profiles
-spark_sandbox/     HTTP 服务编排（开发/测试用辅助模块不对外提供 SDK）
-scripts/           Dockerfile.base|server、e2e、smoke、bench
-tests/             pytest 与能力 / 安全套件
-docs/api.md        HTTP API 完整说明（传参 / 出参 / 配置）
+configs/           Service and language YAML
+include/ src/      C++ engine, seccomp profiles
+spark_sandbox/     HTTP orchestration (dev/test helpers are not a public SDK)
+scripts/           Dockerfile.base|server, e2e, smoke, bench
+tests/             pytest plus capability / security suites
+docs/api.md        Full HTTP API docs (request / response / config)
 ```
 
 ## License
