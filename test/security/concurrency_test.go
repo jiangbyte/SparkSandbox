@@ -34,17 +34,17 @@ func TestMaxConcurrentBusy(t *testing.T) {
 		defer wg.Done()
 		close(started)
 		_, _ = eng.Run(context.Background(), &sandbox.RunRequest{
-			Language: "python3",
-			Code:     "import time\ntime.sleep(1.5)\n",
-			Limits:   lim,
+			Files:  []sandbox.FileContent{{Path: "main.py", Content: []byte("import time\ntime.sleep(1.5)\n")}},
+			Steps:  []sandbox.Step{{Command: []string{"python3", "-u", "main.py"}}},
+			Limits: lim,
 		})
 	}()
 	<-started
 	// 稍等确保占住槽位
 	res, err := eng.Run(context.Background(), &sandbox.RunRequest{
-		Language: "python3",
-		Code:     "print(1)\n",
-		Limits:   lim,
+		Files:  []sandbox.FileContent{{Path: "main.py", Content: []byte("print(1)\n")}},
+		Steps:  []sandbox.Step{{Command: []string{"python3", "-u", "main.py"}}},
+		Limits: lim,
 	})
 	if err == nil {
 		t.Fatalf("期望繁忙错误，却成功 status=%v", res)

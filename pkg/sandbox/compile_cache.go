@@ -196,41 +196,6 @@ func (c *CompileCache) Put(key, lang, workDir string, artifacts []string) error 
 	return nil
 }
 
-// CollectCompileArtifacts 按语言收集编译产物相对路径。
-func CollectCompileArtifacts(lang, workDir string) ([]string, error) {
-	lang = strings.ToLower(strings.TrimSpace(lang))
-	switch lang {
-	case "c", "c++", "cpp", "cxx", "go", "golang":
-		p := filepath.Join(workDir, "main")
-		if _, err := os.Stat(p); err != nil {
-			return nil, err
-		}
-		return []string{"main"}, nil
-	case "java":
-		var out []string
-		err := filepath.Walk(workDir, func(path string, info os.FileInfo, err error) error {
-			if err != nil || info == nil || info.IsDir() {
-				return err
-			}
-			if strings.HasSuffix(info.Name(), ".class") {
-				rel, err := filepath.Rel(workDir, path)
-				if err != nil {
-					return err
-				}
-				out = append(out, filepath.ToSlash(rel))
-			}
-			return nil
-		})
-		if err != nil {
-			return nil, err
-		}
-		sort.Strings(out)
-		return out, nil
-	default:
-		return nil, nil
-	}
-}
-
 func (c *CompileCache) readMeta(entry string) (*compileCacheMeta, error) {
 	raw, err := os.ReadFile(filepath.Join(entry, compileCacheMetaName))
 	if err != nil {

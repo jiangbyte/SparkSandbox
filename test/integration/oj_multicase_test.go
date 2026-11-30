@@ -13,19 +13,16 @@ import (
 // TestOJMultiCaseCompileOnce：编译一次，按测试点多次运行（不再每测重编译）。
 func TestOJMultiCaseCompileOnce(t *testing.T) {
 	t.Run("http_cpp_three_cases", func(t *testing.T) {
-		res := httpRun(t, map[string]any{
-			"language": "cpp",
-			"code": `#include <iostream>
+		body := cppHTTP(`#include <iostream>
 using namespace std;
 int main(){ long long a,b; if(cin>>a>>b) cout<<a+b<<endl; }
-`,
-			"test_cases": []map[string]any{
-				{"id": "1", "stdin": "1 2\n"},
-				{"id": "2", "stdin": "10 20\n"},
-				{"id": "3", "stdin": "100 1\n"},
-			},
-			"limits": limitsOK(),
-		})
+`, limitsOK())
+		body["test_cases"] = []map[string]any{
+			{"id": "1", "stdin": "1 2\n"},
+			{"id": "2", "stdin": "10 20\n"},
+			{"id": "3", "stdin": "100 1\n"},
+		}
+		res := httpRun(t, body)
 		if res.Status != "Accepted" {
 			t.Fatalf("status=%s msg=%q err=%q", res.Status, res.Message, res.Stderr)
 		}
@@ -56,14 +53,11 @@ int main(){ long long a,b; if(cin>>a>>b) cout<<a+b<<endl; }
 				"stdin": "3 4\n",
 			})
 		}
-		res := httpRun(t, map[string]any{
-			"language": "c",
-			"code": `#include <stdio.h>
+		body := cHTTP(`#include <stdio.h>
 int main(){int a,b; if(scanf("%d%d",&a,&b)==2) printf("%d\n",a+b); return 0;}
-`,
-			"test_cases": cases,
-			"limits":     limitsOK(),
-		})
+`, limitsOK())
+		body["test_cases"] = cases
+		res := httpRun(t, body)
 		if res.Status != "Accepted" || len(res.Cases) != 8 {
 			t.Fatalf("status=%s cases=%d msg=%q", res.Status, len(res.Cases), res.Message)
 		}
@@ -80,17 +74,14 @@ int main(){int a,b; if(scanf("%d%d",&a,&b)==2) printf("%d\n",a+b); return 0;}
 	})
 
 	t.Run("http_stop_on_fail", func(t *testing.T) {
-		res := httpRun(t, map[string]any{
-			"language": "python3",
-			"code":     "import sys\nx=int(sys.stdin.read() or 0)\nraise SystemExit(1 if x==2 else 0)\n",
-			"test_cases": []map[string]any{
-				{"id": "ok1", "stdin": "1"},
-				{"id": "bad", "stdin": "2"},
-				{"id": "ok2", "stdin": "3"},
-			},
-			"stop_on_fail": true,
-			"limits":       limitsOK(),
-		})
+		body := pyHTTP("import sys\nx=int(sys.stdin.read() or 0)\nraise SystemExit(1 if x==2 else 0)\n", limitsOK())
+		body["test_cases"] = []map[string]any{
+			{"id": "ok1", "stdin": "1"},
+			{"id": "bad", "stdin": "2"},
+			{"id": "ok2", "stdin": "3"},
+		}
+		body["stop_on_fail"] = true
+		res := httpRun(t, body)
 		if res.Status == "Accepted" {
 			t.Fatal("应在失败点停止")
 		}
@@ -104,22 +95,19 @@ int main(){int a,b; if(scanf("%d%d",&a,&b)==2) printf("%d\n",a+b); return 0;}
 
 	t.Run("grpc_java_multicase", func(t *testing.T) {
 		cli := grpcClient(t)
-		res, err := cli.Run(context.Background(), &pb.RunRequest{
-			Language: "java",
-			Code: `import java.util.*;
+		req := langPB("java", `import java.util.*;
 public class Main {
   public static void main(String[] a){
     Scanner sc=new Scanner(System.in);
     System.out.println(sc.nextInt()+sc.nextInt());
   }
 }
-`,
-			TestCases: []*pb.TestCase{
-				{Id: "1", Stdin: "1 1\n"},
-				{Id: "2", Stdin: "2 3\n"},
-			},
-			Limits: &pb.Limits{CpuMs: 10000, ClockMs: 20000, MemoryKb: 512000, OutputKb: 1024, Proc: 128, StackKb: 65536, FileSizeKb: 65536},
-		})
+`, map[string]any{"cpu_ms": 10000, "clock_ms": 20000, "memory_kb": 512000, "output_kb": 1024, "proc": 128, "stack_kb": 65536, "file_size_kb": 65536})
+		req.TestCases = []*pb.TestCase{
+			{Id: "1", Stdin: "1 1\n"},
+			{Id: "2", Stdin: "2 3\n"},
+		}
+		res, err := cli.Run(context.Background(), req)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -133,20 +121,17 @@ public class Main {
 
 	t.Run("grpc_cpp_multicase_stop", func(t *testing.T) {
 		cli := grpcClient(t)
-		res, err := cli.Run(context.Background(), &pb.RunRequest{
-			Language: "cpp",
-			Code: `#include <iostream>
+		req := langPB("cpp", `#include <iostream>
 using namespace std;
 int main(){ long long a,b; if(!(cin>>a>>b)) return 2; if(a<0) return 1; cout<<a+b<<endl; }
-`,
-			TestCases: []*pb.TestCase{
-				{Id: "1", Stdin: "4 5\n"},
-				{Id: "2", Stdin: "-1 0\n"},
-				{Id: "3", Stdin: "8 1\n"},
-			},
-			StopOnFail: true,
-			Limits:     &pb.Limits{CpuMs: 5000, ClockMs: 10000, MemoryKb: 262144, OutputKb: 1024, Proc: 64, StackKb: 65536, FileSizeKb: 32768},
-		})
+`, map[string]any{"cpu_ms": 5000, "clock_ms": 10000, "memory_kb": 262144, "output_kb": 1024, "proc": 64, "stack_kb": 65536, "file_size_kb": 32768})
+		req.TestCases = []*pb.TestCase{
+			{Id: "1", Stdin: "4 5\n"},
+			{Id: "2", Stdin: "-1 0\n"},
+			{Id: "3", Stdin: "8 1\n"},
+		}
+		req.StopOnFail = true
+		res, err := cli.Run(context.Background(), req)
 		if err != nil {
 			t.Fatal(err)
 		}

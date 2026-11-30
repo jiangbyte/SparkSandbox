@@ -21,9 +21,9 @@ func TestWorkspaceMountAndSiblingHidden(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		_, _ = eng.Run(t.Context(), &sandbox.RunRequest{
-			Language: "python3",
-			Code:     "import time\ntime.sleep(1.2)\nprint('hold')\n",
-			Limits:   baseLimits(),
+			Files:  []sandbox.FileContent{{Path: "main.py", Content: []byte("import time\ntime.sleep(1.2)\nprint('hold')\n")}},
+			Steps:  []sandbox.Step{{Command: []string{"python3", "-u", "main.py"}}},
+			Limits: baseLimits(),
 		})
 		close(hold)
 	}()

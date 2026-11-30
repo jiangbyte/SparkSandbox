@@ -33,21 +33,21 @@ func (s *SandboxServer) Run(ctx context.Context, in *pb.RunRequest) (*pb.RunResp
 }
 
 func (s *SandboxServer) Submit(_ context.Context, in *pb.SubmitRequest) (*pb.SubmitResponse, error) {
+	if in == nil {
+		return nil, status.Error(codes.InvalidArgument, "空请求")
+	}
 	req := fromPBRun(&pb.RunRequest{
 		Language:   in.Language,
-		Code:       in.Code,
 		Files:      in.Files,
-		Command:    in.Command,
-		Args:       in.Args,
+		Steps:      in.Steps,
+		Artifacts:  in.Artifacts,
 		Stdin:      in.Stdin,
 		Env:        in.Env,
 		Limits:     in.Limits,
 		TestCases:  in.TestCases,
 		StopOnFail: in.StopOnFail,
 	})
-	if in != nil {
-		req.CallbackURL = in.CallbackUrl
-	}
+	req.CallbackURL = in.CallbackUrl
 	t, err := s.svcCtx.TaskStore.Submit(req)
 	if err != nil {
 		return nil, mapGRPCErr(err)
@@ -94,6 +94,17 @@ func fromPBRun(in *pb.RunRequest) *sandbox.RunRequest {
 	for _, f := range in.Files {
 		files = append(files, types.FileContent{Path: f.Path, Content: string(f.Content)})
 	}
+	steps := make([]types.Step, 0, len(in.Steps))
+	for _, s := range in.Steps {
+		if s == nil {
+			continue
+		}
+		steps = append(steps, types.Step{
+			Name:    s.Name,
+			Command: append([]string{}, s.Command...),
+			Env:     append([]string{}, s.Env...),
+		})
+	}
 	cases := make([]types.TestCase, 0, len(in.TestCases))
 	for _, tc := range in.TestCases {
 		cases = append(cases, types.TestCase{Id: tc.Id, Stdin: tc.Stdin})
@@ -111,7 +122,17 @@ func fromPBRun(in *pb.RunRequest) *sandbox.RunRequest {
 			FileSizeKb: in.Limits.FileSizeKb,
 		}
 	}
-	return logic.ToRunRequest(in.Language, in.Code, in.Stdin, files, in.Command, in.Args, in.Env, lim, cases, in.StopOnFail, "")
+	return logic.ToRunRequest(&types.RunReq{
+		Language:   in.Language,
+		Files:      files,
+		Steps:      steps,
+		Artifacts:  append([]string{}, in.Artifacts...),
+		Stdin:      in.Stdin,
+		TestCases:  cases,
+		StopOnFail: in.StopOnFail,
+		Env:        in.Env,
+		Limits:     lim,
+	}, "")
 }
 
 func toPBRun(r *sandbox.RunResult) *pb.RunResponse {

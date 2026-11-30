@@ -55,9 +55,9 @@ func newTestEngine(t *testing.T, seccomp bool) *sandbox.Engine {
 func runPython(t *testing.T, eng *sandbox.Engine, code string, lim sandbox.Limits) *sandbox.RunResult {
 	t.Helper()
 	res, err := eng.Run(t.Context(), &sandbox.RunRequest{
-		Language: "python3",
-		Code:     code,
-		Limits:   lim,
+		Files:  []sandbox.FileContent{{Path: "main.py", Content: []byte(code)}},
+		Steps:  []sandbox.Step{{Command: []string{"python3", "-u", "main.py"}}},
+		Limits: lim,
 	})
 	if err != nil {
 		t.Fatalf("Run: %v", err)

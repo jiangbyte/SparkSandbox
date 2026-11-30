@@ -25,7 +25,7 @@ OJ 判题 · LLM 代码执行 · HTTP + gRPC 单二进制
 | 强隔离 | user / mount / pid / ipc / uts / net namespace + cgroup v1/v2/hybrid + rlimit + seccomp |
 | 双协议 | HTTP `/api/v1/*` + gRPC `sandbox.Sandbox`，同一引擎 |
 | 同步 / 异步 | `POST /run` 同步；`POST /tasks` 轮询，可选终态 `callback_url` 推送 |
-| 多语言 | python3 / C / C++ / Java / Go / Node；也支持自定义 `command` |
+| 多语言 | 无语言硬编码；请求传 `files` + `steps`（镜像内置 gcc/g++/go） |
 | 多测点 | `test_cases` 编译一次、按点运行；`stop_on_fail` 可短路 |
 | 编译缓存 | 按语言/编译命令/源码哈希复用产物；默认 TTL 7 天，yaml 可配 |
 | 签名鉴权 | 类微信 HMAC（header / body / query）；密钥不出站；禁 Bearer |
@@ -60,7 +60,7 @@ OJ 判题 · LLM 代码执行 · HTTP + gRPC 单二进制
 | OS | Linux（推荐 x86_64）；需可用 user namespace |
 | cgroup | v1 / v2 / hybrid 自动探测；对应控制器目录需可写 |
 | Go | 1.27+（编译本项目） |
-| 语言工具链（可选） | `python3` · `gcc`/`g++` · `javac`/`java` · `go` · `node` |
+| 语言工具链 | `gcc` / `g++` / `go`（运行镜像内置） |
 
 ```bash
 make check-cgroup   # 检查本机 cgroup 是否可用
@@ -89,10 +89,15 @@ make run
 # 健康检查
 curl -s localhost:8888/api/v1/health
 
-# 同步执行
+# 同步执行（C：files + steps）
 curl -s localhost:8888/api/v1/run -H 'Content-Type: application/json' -d '{
-  "language": "python3",
-  "code": "print(1+1)",
+  "language": "c",
+  "files": [{"path": "main.c", "content": "#include <stdio.h>\nint main(){printf(\"%d\\n\",1+1);}\n"}],
+  "steps": [
+    {"name": "compile", "command": ["gcc", "-O2", "main.c", "-o", "main"]},
+    {"name": "run", "command": ["./main"]}
+  ],
+  "artifacts": ["main"],
   "limits": {"cpu_ms": 1000, "clock_ms": 2000, "memory_kb": 65536, "output_kb": 1024, "proc": 16}
 }'
 ```
@@ -220,16 +225,23 @@ HTTP JSON 字段名与下表一致；gRPC 为同义 snake_case（见 [`pb/sandbo
 
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
-| `language` | string | 与 `command` 二选一 | 语言：`python3`/`python`/`py`、`c`、`cpp`/`c++`、`java`、`go`/`golang`、`node`/`js` 等 |
-| `code` | string | 否 | 源码；有值时写入默认文件名（如 `main.py`） |
-| `files` | `FileContent[]` | 否 | 额外写入工作目录的文件 |
-| `command` | string[] | 与 `language` 二选一 | 自定义可执行命令（跳过语言预设） |
-| `args` | string[] | 否 | 追加到运行命令的参数 |
+| `steps` | `Step[]` | 是 | 执行步骤；**最后一步为运行**，前面为编译（可为空） |
+| `files` | `FileContent[]` | 否 | 写入工作目录的文件（源码等） |
+| `language` | string | 否 | 仅作编译缓存命名空间，不解析工具链 |
+| `artifacts` | string[] | 否 | 编译成功后写入缓存的相对路径；空则不缓存 |
 | `stdin` | string | 否 | 单测标准输入 |
 | `test_cases` | `TestCase[]` | 否 | 多测输入；编译一次、按点运行 |
 | `stop_on_fail` | bool | 否 | 多测时遇非 Accepted 是否停止后续测点 |
-| `env` | string[] | 否 | 额外环境变量，形如 `KEY=VALUE` |
+| `env` | string[] | 否 | 请求级环境变量，与步骤 `env` 合并 |
 | `limits` | `Limits` | 否 | 资源限额 |
+
+#### `Step`
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `command` | string[] | 是 | argv；`command[0]` 会 `LookPath`（`./` 或含 `/` 不解析） |
+| `name` | string | 否 | 缺省时编译步为 `compile`，运行步为 `run` |
+| `env` | string[] | 否 | 该步附加环境变量 |
 
 响应 `data`：见「`CaseResult` / 单次运行结果字段」。多测时含 `cases`，顶层为汇总。
 
@@ -238,7 +250,12 @@ HTTP JSON 字段名与下表一致；gRPC 为同义 snake_case（见 [`pb/sandbo
 ```bash
 curl -s localhost:8888/api/v1/run -H 'Content-Type: application/json' -d '{
   "language": "cpp",
-  "code": "#include <bits/stdc++.h>\nusing namespace std;int main(){long long a,b;cin>>a>>b;cout<<a+b<<endl;}",
+  "files": [{"path": "main.cpp", "content": "#include <bits/stdc++.h>\nusing namespace std;int main(){long long a,b;cin>>a>>b;cout<<a+b<<endl;}\n"}],
+  "steps": [
+    {"name": "compile", "command": ["g++", "-O2", "-std=c++17", "main.cpp", "-o", "main"]},
+    {"name": "run", "command": ["./main"]}
+  ],
+  "artifacts": ["main"],
   "test_cases": [
     {"id": "1", "stdin": "1 2\n"},
     {"id": "2", "stdin": "3 4\n"}
@@ -313,7 +330,7 @@ curl -s localhost:8888/api/v1/run -H 'Content-Type: application/json' -d '{
 ```bash
 # 需 grpcurl
 grpcurl -plaintext localhost:8889 list
-grpcurl -plaintext -d '{"language":"python3","code":"print(\"hi\")"}' \
+grpcurl -plaintext -d '{"files":[{"path":"main.c","content":"#include <stdio.h>\nint main(){puts(\"hi\");}\n"}],"steps":[{"name":"compile","command":["gcc","-O2","main.c","-o","main"]},{"name":"run","command":["./main"]}],"artifacts":["main"]}' \
   localhost:8889 sandbox.Sandbox/Run
 ```
 
@@ -377,12 +394,10 @@ export SANDBOX_ACCESS_KEYS='demo:change-me,app2:secret2'
 
 ## Docker
 
-镜像基于 `golang:latest`，内置 gcc/g++、python3、OpenJDK 21、Go 工具链：
+镜像基于 `golang:latest`，内置 gcc/g++ 与 Go 工具链（仅 C / C++ / Go）：
 
 ```bash
-make docker-build
-# 镜像名：light-sandbox:local
-
+docker build -t light-sandbox:local .
 docker run --rm --privileged --cgroupns=host \
   -p 8888:8888 -p 8889:8889 \
   light-sandbox:local
@@ -391,7 +406,11 @@ docker run --rm --privileged --cgroupns=host \
 在特权容器内跑完整安全 + e2e：
 
 ```bash
-make docker-test
+docker build -f deploy/docker/Dockerfile.test -t light-sandbox:test .
+docker run --rm --privileged --cgroupns=host \
+  -e LIGHT_SANDBOX_BIN=/src/bin/light-sandbox \
+  light-sandbox:test \
+  go test ./test/security/ ./test/integration/ -count=1 -timeout 400s -v
 ```
 
 ## 测试
@@ -401,7 +420,6 @@ make test                  # 普通单测（auth / callback / 引擎等）
 make test-security         # 安全回归（需可写 cgroup）
 make test-security-verbose
 make test-e2e              # 真实 HTTP/gRPC + 多语言 + OJ/LLM + 鉴权回调
-make docker-test           # privileged 容器内跑 security + e2e
 ```
 
 安全回归覆盖：CPU/墙钟超时、内存与输出限制、进程数、禁网、文件系统只读、挂载/mknod 逃逸、seccomp（ptrace/unshare）、并发闸门与 workdir 清理。
@@ -443,8 +461,8 @@ make gen-rpc   # 修改 pb/sandbox.proto 后（需 PATH 中有 protoc，可用 ~
 1. **启动报 cgroup / RequireCgroup**  
    确认控制器可写：`make check-cgroup`。容器加 `--privileged --cgroupns=host`。
 
-2. **某语言编译失败**  
-   宿主机/镜像是否安装对应工具链；`command` 自定义时路径是否在沙箱可见只读挂载内。
+2. **编译 / 运行失败**  
+   镜像或宿主机是否具备 `steps[].command[0]` 所需工具；路径是否在沙箱可见只读挂载内。
 
 3. **鉴权一直 401**  
    检查时间窗（`SkewSeconds`）、nonce 是否重放、body 是否与算签时字节一致（含空白）；勿再使用 Bearer。

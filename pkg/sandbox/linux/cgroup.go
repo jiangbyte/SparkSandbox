@@ -3,12 +3,14 @@
 package linux
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
+	"sync/atomic"
 )
 
 // CgroupVersion 标识宿主机 cgroup 形态。
@@ -53,14 +55,16 @@ type CgroupManager struct {
 	v1CPURoot     string
 	v1CPUAcctRoot string
 	v1PidsRoot    string
-	mu            sync.Mutex
-	seq           uint64
+	engID string // 本管理器实例前缀，避免同进程多 Engine 碰撞
 }
+
+// 进程内全局序号，配合 pid/engID 保证并发作业 cgroup 名唯一。
+var cgroupJobSeq atomic.Uint64
 
 // DetectAndOpenCgroup 自动探测并初始化可用的 cgroup 根。
 func DetectAndOpenCgroup(configuredV2 string) (*CgroupManager, error) {
 	ver := detectCgroupVersion()
-	m := &CgroupManager{version: ver}
+	m := &CgroupManager{version: ver, engID: newCgroupEngID()}
 
 	switch ver {
 	case CgroupV2, CgroupHybrid:
@@ -75,7 +79,13 @@ func DetectAndOpenCgroup(configuredV2 string) (*CgroupManager, error) {
 			}
 			return nil, err
 		}
-		m.v2Root = root
+		// 每个 Engine 使用独立子树，避免并发 Destroy 误伤其它实例的 job-*
+		instRoot := filepath.Join(root, "eng-"+m.engID)
+		if err := os.MkdirAll(instRoot, 0o755); err != nil {
+			return nil, err
+		}
+		_ = enableV2Controllers(instRoot)
+		m.v2Root = instRoot
 		m.version = CgroupV2
 		return m, nil
 	case CgroupV1:
@@ -86,6 +96,14 @@ func DetectAndOpenCgroup(configuredV2 string) (*CgroupManager, error) {
 	default:
 		return nil, fmt.Errorf("未检测到可用 cgroup")
 	}
+}
+
+func newCgroupEngID() string {
+	var b [4]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return fmt.Sprintf("%d-%d", os.Getpid(), cgroupJobSeq.Add(1))
+	}
+	return fmt.Sprintf("%d-%s", os.Getpid(), hex.EncodeToString(b[:]))
 }
 
 func detectCgroupVersion() CgroupVersion {
@@ -212,7 +230,10 @@ func (m *CgroupManager) initV1() error {
 				continue
 			}
 		}
-		root := filepath.Join(base, "light-sandbox")
+		if m.engID == "" {
+			m.engID = newCgroupEngID()
+		}
+		root := filepath.Join(base, "light-sandbox", "eng-"+m.engID)
 		if err := os.MkdirAll(root, 0o755); err != nil {
 			continue
 		}
@@ -240,7 +261,7 @@ func DetectCgroupRoot(configured string) (string, error) {
 }
 
 func NewCgroupManager(root string) *CgroupManager {
-	return &CgroupManager{version: CgroupV2, v2Root: root}
+	return &CgroupManager{version: CgroupV2, v2Root: root, engID: newCgroupEngID()}
 }
 
 func (m *CgroupManager) Available() bool {
@@ -267,20 +288,16 @@ func (m *CgroupManager) Root() string {
 	return m.v1PidsRoot
 }
 
-func (m *CgroupManager) nextID() uint64 {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.seq++
-	return m.seq
-}
-
 // Create 创建作业 cgroup 并写入限额。
 func (m *CgroupManager) Create(lim Limits) (*CgroupHandle, error) {
 	if m == nil || !m.Available() {
 		return nil, fmt.Errorf("cgroup 不可用")
 	}
-	id := m.nextID()
-	name := fmt.Sprintf("job-%d", id)
+	if m.engID == "" {
+		m.engID = newCgroupEngID()
+	}
+	// 全局唯一名：多进程 / 同进程多 Engine 并发时不得复用 job-N
+	name := fmt.Sprintf("job-%s-%d", m.engID, cgroupJobSeq.Add(1))
 
 	if m.version == CgroupV2 {
 		path := filepath.Join(m.v2Root, name)

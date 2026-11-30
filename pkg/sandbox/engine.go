@@ -147,12 +147,9 @@ func (e *Engine) Run(ctx context.Context, req *RunRequest) (*RunResult, error) {
 		return &RunResult{Status: StatusFileError, Message: err.Error()}, nil
 	}
 
-	steps, err := ResolveLanguage(req)
+	steps, err := ResolveSteps(req)
 	if err != nil {
 		return &RunResult{Status: StatusFileError, Message: err.Error()}, nil
-	}
-	if len(steps) == 0 {
-		return &RunResult{Status: StatusFileError, Message: "无执行步骤"}, nil
 	}
 
 	files := make([]linux.FileContent, 0, len(req.Files))
@@ -168,15 +165,15 @@ func (e *Engine) Run(ctx context.Context, req *RunRequest) (*RunResult, error) {
 
 	stepLim := toLinuxLimits(lim)
 	buildSteps := steps[:len(steps)-1]
-	// 1. 有编译步时先查缓存；命中则跳过编译
+	// 1. 有编译步且声明 artifacts 时先查缓存；命中则跳过编译
 	cacheKey := ""
-	if len(buildSteps) > 0 && e.cache != nil && e.cache.Enabled() {
+	if len(buildSteps) > 0 && len(req.Artifacts) > 0 && e.cache != nil && e.cache.Enabled() {
 		cacheKey = CompileCacheKey(req.Language, buildSteps, req.Files)
 		if e.cache.Get(cacheKey, workDir) {
 			buildSteps = nil
 		}
 	}
-	// 2. 未命中则执行编译，成功后写入缓存
+	// 2. 未命中则执行编译，成功后按 artifacts 写入缓存
 	for _, step := range buildSteps {
 		env := append(append([]string{}, req.Env...), step.Env...)
 		env = absolutizeWorkdirEnv(env, e.runner.WorkMount)
@@ -189,10 +186,8 @@ func (e *Engine) Run(ctx context.Context, req *RunRequest) (*RunResult, error) {
 			return &res, nil
 		}
 	}
-	if cacheKey != "" && len(buildSteps) > 0 {
-		if arts, err := CollectCompileArtifacts(req.Language, workDir); err == nil && len(arts) > 0 {
-			_ = e.cache.Put(cacheKey, req.Language, workDir, arts)
-		}
+	if cacheKey != "" && len(buildSteps) > 0 && len(req.Artifacts) > 0 {
+		_ = e.cache.Put(cacheKey, req.Language, workDir, req.Artifacts)
 	}
 
 	// 3. 运行步：按测试点多次执行，不再重新编译

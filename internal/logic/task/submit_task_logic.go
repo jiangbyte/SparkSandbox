@@ -26,8 +26,8 @@ func NewSubmitTaskLogic(ctx context.Context, svcCtx *svc.ServiceContext) *Submit
 
 // SubmitTask 提交异步任务。
 func (l *SubmitTaskLogic) SubmitTask(req *types.SubmitReq) (resp *types.SubmitResp, err error) {
-	// 1. 转换请求
-	runReq := logic.ToRunRequest(req.Language, req.Code, req.Stdin, req.Files, req.Command, req.Args, req.Env, req.Limits, req.TestCases, req.StopOnFail, req.CallbackUrl)
+	// 1. 转换请求（files + steps）
+	runReq := logic.SubmitToRunRequest(req)
 	// 2. 入队
 	t, err := l.svcCtx.TaskStore.Submit(runReq)
 	if err != nil {

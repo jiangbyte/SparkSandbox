@@ -19,6 +19,12 @@ message FileContent {
   bytes content = 2;
 }
 
+message Step {
+  string name = 1;
+  repeated string command = 2;
+  repeated string env = 3;
+}
+
 message TestCase {
   string id = 1;
   string stdin = 2;
@@ -40,15 +46,14 @@ message CaseResult {
 
 message RunRequest {
   string language = 1;
-  string code = 2;
-  repeated FileContent files = 3;
-  repeated string command = 4;
-  repeated string args = 5;
-  string stdin = 6;
-  repeated string env = 7;
-  Limits limits = 8;
-  repeated TestCase test_cases = 9;
-  bool stop_on_fail = 10;
+  repeated FileContent files = 2;
+  repeated Step steps = 3;
+  repeated string artifacts = 4;
+  string stdin = 5;
+  repeated string env = 6;
+  Limits limits = 7;
+  repeated TestCase test_cases = 8;
+  bool stop_on_fail = 9;
 }
 
 message RunResponse {
@@ -67,16 +72,15 @@ message RunResponse {
 
 message SubmitRequest {
   string language = 1;
-  string code = 2;
-  repeated FileContent files = 3;
-  repeated string command = 4;
-  repeated string args = 5;
-  string stdin = 6;
-  repeated string env = 7;
-  Limits limits = 8;
-  repeated TestCase test_cases = 9;
-  bool stop_on_fail = 10;
-  string callback_url = 11;
+  repeated FileContent files = 2;
+  repeated Step steps = 3;
+  repeated string artifacts = 4;
+  string stdin = 5;
+  repeated string env = 6;
+  Limits limits = 7;
+  repeated TestCase test_cases = 8;
+  bool stop_on_fail = 9;
+  string callback_url = 10;
 }
 
 message SubmitResponse {

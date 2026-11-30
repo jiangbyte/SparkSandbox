@@ -162,7 +162,11 @@ func TestTaskStoreCallbackConcurrent(t *testing.T) {
 	const N = 8
 	ids := make([]string, 0, N)
 	for i := 0; i < N; i++ {
-		task, err := store.Submit(&RunRequest{Language: "python", Code: "print(1)", CallbackURL: srv.URL})
+		task, err := store.Submit(&RunRequest{
+			Files:       []FileContent{{Path: "main.py", Content: []byte("print(1)")}},
+			Steps:       []Step{{Command: []string{"python3", "-u", "main.py"}}},
+			CallbackURL: srv.URL,
+		})
 		if err != nil {
 			t.Fatal(err)
 		}

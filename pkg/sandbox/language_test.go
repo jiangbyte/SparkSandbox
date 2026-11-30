@@ -5,17 +5,29 @@ import (
 	"testing"
 )
 
-func TestResolvePython(t *testing.T) {
-	req := &RunRequest{Language: "python3", Code: "print(1)"}
-	steps, err := ResolveLanguage(req)
+func TestResolveStepsRunOnly(t *testing.T) {
+	req := &RunRequest{
+		Files: []FileContent{{Path: "main.py", Content: []byte("print(1)")}},
+		Steps: []Step{{Command: []string{"python3", "-u", "main.py"}}},
+	}
+	steps, err := ResolveSteps(req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(steps) != 1 || !strings.Contains(steps[0].Command[0], "python") {
 		t.Fatalf("unexpected steps: %+v", steps)
 	}
-	if len(req.Files) == 0 || req.Files[0].Path != "main.py" {
-		t.Fatalf("source file not injected: %+v", req.Files)
+	if steps[0].Name != "run" {
+		t.Fatalf("default run name: %q", steps[0].Name)
+	}
+}
+
+func TestResolveStepsRequireNonEmpty(t *testing.T) {
+	if _, err := ResolveSteps(&RunRequest{}); err == nil {
+		t.Fatal("empty steps should fail")
+	}
+	if _, err := ResolveSteps(&RunRequest{Steps: []Step{{}}}); err == nil {
+		t.Fatal("empty command should fail")
 	}
 }
 

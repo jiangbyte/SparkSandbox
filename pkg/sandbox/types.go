@@ -41,19 +41,18 @@ type TestCase struct {
 	Stdin string `json:"stdin"`
 }
 
-// RunRequest 一次同步执行请求。
+// RunRequest 一次同步执行请求：files + steps（最后一步运行，前面编译）。
 type RunRequest struct {
-	Language   string        `json:"language"`
-	Code       string        `json:"code"`
-	Files      []FileContent `json:"files"`
-	Command    []string      `json:"command"`
-	Args       []string      `json:"args"`
-	Stdin      string        `json:"stdin"`                // 单测兼容；与 TestCases 同时存在时以 TestCases 为准
-	TestCases   []TestCase `json:"test_cases,omitempty"` // 多测：每项单独跑一遍运行步
-	StopOnFail  bool       `json:"stop_on_fail,omitempty"`
-	CallbackURL string     `json:"callback_url,omitempty"` // 异步任务终态回调（仅 Submit 使用）
-	Env         []string   `json:"env"`
-	Limits      Limits     `json:"limits"`
+	Language    string        `json:"language,omitempty"` // 仅作编译缓存命名空间，不解析工具链
+	Files       []FileContent `json:"files,omitempty"`
+	Steps       []Step        `json:"steps"`
+	Artifacts   []string      `json:"artifacts,omitempty"` // 编译成功后写入缓存的相对路径
+	Stdin       string        `json:"stdin,omitempty"` // 无 test_cases 时作为唯一测点输入；两者同传以 test_cases 为准
+	TestCases   []TestCase    `json:"test_cases,omitempty"`
+	StopOnFail  bool          `json:"stop_on_fail,omitempty"`
+	CallbackURL string        `json:"callback_url,omitempty"` // 异步任务终态回调（仅 Submit 使用）
+	Env         []string      `json:"env,omitempty"`
+	Limits      Limits        `json:"limits"`
 }
 
 // CaseResult 单个测试点的运行结果。

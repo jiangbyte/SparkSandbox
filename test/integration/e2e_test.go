@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -20,6 +21,12 @@ import (
 	"github.com/jiangbyte/light-sandbox/pb"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
+)
+
+// 本包 e2e 服务地址：TestMain 分配临时端口/workdir，避免与其它包并发抢 8888/cgroup。
+var (
+	httpBase string
+	grpcAddr string
 )
 
 type envelope struct {
@@ -54,6 +61,15 @@ type runResp struct {
 	Cases      []caseResp `json:"cases"`
 }
 
+func pickFreePort() (int, error) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return 0, err
+	}
+	defer ln.Close()
+	return ln.Addr().(*net.TCPAddr).Port, nil
+}
+
 func TestMain(m *testing.M) {
 	bin := os.Getenv("LIGHT_SANDBOX_BIN")
 	if bin == "" {
@@ -62,11 +78,94 @@ func TestMain(m *testing.M) {
 			bin = abs
 		}
 	}
-	cfg := filepath.Join("..", "..", "etc", "sandbox.yaml")
-	if abs, err := filepath.Abs(cfg); err == nil {
-		cfg = abs
+
+	httpPort, err := pickFreePort()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "http port: %v\n", err)
+		os.Exit(1)
 	}
-	cmd := exec.Command(bin, "-f", cfg)
+	grpcPort, err := pickFreePort()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "grpc port: %v\n", err)
+		os.Exit(1)
+	}
+	promPort, err := pickFreePort()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "prom port: %v\n", err)
+		os.Exit(1)
+	}
+	rpcPromPort, err := pickFreePort()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "rpc prom port: %v\n", err)
+		os.Exit(1)
+	}
+	workDir, err := os.MkdirTemp("", "light-sandbox-e2e-*")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "workdir: %v\n", err)
+		os.Exit(1)
+	}
+	defer func() { _ = os.RemoveAll(workDir) }()
+
+	cfg := fmt.Sprintf(`
+Name: light-sandbox-e2e
+Host: 127.0.0.1
+Port: %d
+Timeout: 30000
+MaxBytes: 16777216
+Http:
+  Enabled: true
+Grpc:
+  Enabled: true
+RpcServerConf:
+  Name: light-sandbox-e2e.rpc
+  ListenOn: 127.0.0.1:%d
+  Timeout: 30000
+  Prometheus:
+    Host: 127.0.0.1
+    Port: %d
+    Path: /metrics
+Prometheus:
+  Host: 127.0.0.1
+  Port: %d
+  Path: /metrics
+Sandbox:
+  PoolSize: 4
+  MaxConcurrent: 8
+  WorkDir: %s
+  Seccomp: true
+  NetworkDefault: false
+  RequireCgroup: true
+  TaskTTLSeconds: 600
+  CompileCache:
+    Enabled: true
+    TTLSeconds: 604800
+    MaxEntries: 256
+  DefaultLimits:
+    CpuMs: 1000
+    ClockMs: 3000
+    MemoryKb: 262144
+    StackKb: 65536
+    OutputKb: 16384
+    Proc: 64
+    FileSizeKb: 49152
+Auth:
+  Enabled: false
+Log:
+  ServiceName: light-sandbox-e2e
+  Mode: console
+  Level: error
+`, httpPort, grpcPort, rpcPromPort, promPort, workDir)
+
+	cfgPath := filepath.Join(workDir, "sandbox.yaml")
+	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
+		fmt.Fprintf(os.Stderr, "write cfg: %v\n", err)
+		os.Exit(1)
+	}
+
+	httpBase = fmt.Sprintf("http://127.0.0.1:%d", httpPort)
+	grpcAddr = fmt.Sprintf("127.0.0.1:%d", grpcPort)
+
+	cmd := exec.Command(bin, "-f", cfgPath)
 	cmd.Env = os.Environ()
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
@@ -74,16 +173,24 @@ func TestMain(m *testing.M) {
 		fmt.Fprintf(os.Stderr, "start server: %v\n", err)
 		os.Exit(1)
 	}
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(15 * time.Second)
+	ready := false
 	for time.Now().Before(deadline) {
-		resp, err := http.Get("http://127.0.0.1:8888/api/v1/health")
+		resp, err := http.Get(httpBase + "/api/v1/health")
 		if err == nil {
 			_ = resp.Body.Close()
 			if resp.StatusCode == 200 {
+				ready = true
 				break
 			}
 		}
 		time.Sleep(100 * time.Millisecond)
+	}
+	if !ready {
+		_ = cmd.Process.Kill()
+		_, _ = cmd.Process.Wait()
+		fmt.Fprintf(os.Stderr, "server health timeout at %s\n", httpBase)
+		os.Exit(1)
 	}
 	code := m.Run()
 	_ = cmd.Process.Kill()
@@ -94,7 +201,7 @@ func TestMain(m *testing.M) {
 func httpRun(t *testing.T, body any) runResp {
 	t.Helper()
 	b, _ := json.Marshal(body)
-	resp, err := http.Post("http://127.0.0.1:8888/api/v1/run", "application/json", bytes.NewReader(b))
+	resp, err := http.Post(httpBase+"/api/v1/run", "application/json", bytes.NewReader(b))
 	if err != nil {
 		t.Fatalf("http: %v", err)
 	}
@@ -116,7 +223,7 @@ func httpRun(t *testing.T, body any) runResp {
 
 func grpcClient(t *testing.T) pb.SandboxClient {
 	t.Helper()
-	conn, err := grpc.NewClient("127.0.0.1:8889", grpc.WithTransportCredentials(insecure.NewCredentials()))
+	conn, err := grpc.NewClient(grpcAddr, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
 		t.Fatalf("grpc dial: %v", err)
 	}
@@ -140,7 +247,7 @@ func limitsGo() map[string]any {
 }
 
 func TestHTTPHealth(t *testing.T) {
-	resp, err := http.Get("http://127.0.0.1:8888/api/v1/health")
+	resp, err := http.Get(httpBase + "/api/v1/health")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,11 +276,7 @@ func TestHTTPLanguages(t *testing.T) {
 			if tc.lang == "go" {
 				lim = limitsGo()
 			}
-			res := httpRun(t, map[string]any{
-				"language": tc.lang,
-				"code":     tc.code,
-				"limits":   lim,
-			})
+			res := httpRun(t, langHTTP(tc.lang, tc.code, lim))
 			if res.Status != "Accepted" {
 				t.Fatalf("status=%s stderr=%q msg=%q", res.Status, res.Stderr, res.Message)
 			}
@@ -187,101 +290,69 @@ func TestHTTPLanguages(t *testing.T) {
 
 func TestHTTPSecuritySuite(t *testing.T) {
 	t.Run("cpu_tle", func(t *testing.T) {
-		res := httpRun(t, map[string]any{
-			"language": "python3",
-			"code":     "while True:\n pass\n",
-			"limits": map[string]any{"cpu_ms": 200, "clock_ms": 2000, "memory_kb": 65536, "output_kb": 256, "proc": 16},
-		})
+		res := httpRun(t, pyHTTP("while True:\n pass\n", map[string]any{"cpu_ms": 200, "clock_ms": 2000, "memory_kb": 65536, "output_kb": 256, "proc": 16}))
 		if res.Status != "TimeLimitExceeded" {
 			t.Fatalf("got %s", res.Status)
 		}
 	})
 	t.Run("clock_tle", func(t *testing.T) {
-		res := httpRun(t, map[string]any{
-			"language": "python3",
-			"code":     "import time\ntime.sleep(5)\n",
-			"limits": map[string]any{"cpu_ms": 5000, "clock_ms": 400, "memory_kb": 65536, "output_kb": 256, "proc": 16},
-		})
+		res := httpRun(t, pyHTTP("import time\ntime.sleep(5)\n", map[string]any{"cpu_ms": 5000, "clock_ms": 400, "memory_kb": 65536, "output_kb": 256, "proc": 16}))
 		if res.Status != "TimeLimitExceeded" {
 			t.Fatalf("got %s", res.Status)
 		}
 	})
 	t.Run("memory", func(t *testing.T) {
-		res := httpRun(t, map[string]any{
-			"language": "python3",
-			"code":     "a=[]\nwhile True:\n a.append(bytearray(1024*256))\n",
-			"limits": map[string]any{"cpu_ms": 3000, "clock_ms": 4000, "memory_kb": 8192, "output_kb": 256, "proc": 16},
-		})
+		res := httpRun(t, pyHTTP("a=[]\nwhile True:\n a.append(bytearray(1024*256))\n", map[string]any{"cpu_ms": 3000, "clock_ms": 4000, "memory_kb": 8192, "output_kb": 256, "proc": 16}))
 		if res.Status == "Accepted" {
 			t.Fatal("memory bomb Accepted")
 		}
 		t.Logf("mem status=%s mem=%d oom=%v", res.Status, res.MemoryKb, res.OomKilled)
 	})
 	t.Run("output_ole", func(t *testing.T) {
-		res := httpRun(t, map[string]any{
-			"language": "python3",
-			"code":     "print('A'*200000)\n",
-			"limits": map[string]any{"cpu_ms": 2000, "clock_ms": 3000, "memory_kb": 65536, "output_kb": 1, "proc": 16},
-		})
+		res := httpRun(t, pyHTTP("print('A'*200000)\n", map[string]any{"cpu_ms": 2000, "clock_ms": 3000, "memory_kb": 65536, "output_kb": 1, "proc": 16}))
 		if res.Status != "OutputLimitExceeded" {
 			t.Fatalf("got %s len=%d", res.Status, len(res.Stdout))
 		}
 	})
 	t.Run("network_denied", func(t *testing.T) {
-		res := httpRun(t, map[string]any{
-			"language": "python3",
-			"code": `import socket
+		res := httpRun(t, pyHTTP(`import socket
 try:
  s=socket.create_connection(('1.1.1.1',80),1); print('CONNECTED')
 except Exception as e:
  print('BLOCKED', type(e).__name__)
-`,
-			"limits": map[string]any{"cpu_ms": 2000, "clock_ms": 3000, "memory_kb": 65536, "output_kb": 256, "proc": 16, "network": false},
-		})
+`, map[string]any{"cpu_ms": 2000, "clock_ms": 3000, "memory_kb": 65536, "output_kb": 256, "proc": 16, "network": false}))
 		if strings.Contains(res.Stdout, "CONNECTED") {
 			t.Fatalf("network leak: %q", res.Stdout)
 		}
 	})
 	t.Run("fs_readonly", func(t *testing.T) {
-		res := httpRun(t, map[string]any{
-			"language": "python3",
-			"code": `try:
+		res := httpRun(t, pyHTTP(`try:
  open('/etc/light-sandbox-ro-probe','w').write('x')
  print('WRITTEN')
 except Exception as e:
  print('RO', type(e).__name__)
-`,
-			"limits": limitsOK(),
-		})
+`, limitsOK()))
 		if strings.Contains(res.Stdout, "WRITTEN") {
 			t.Fatalf("/etc writable: %q", res.Stdout)
 		}
 	})
 
 	t.Run("escape_mount", func(t *testing.T) {
-		res := httpRun(t, map[string]any{
-			"language": "python3",
-			"code": `import ctypes
+		res := httpRun(t, pyHTTP(`import ctypes
 libc=ctypes.CDLL(None, use_errno=True)
 rc=libc.mount(b'tmpfs', b'/mnt', b'tmpfs', 0, None)
 print('rc', rc)
-`,
-			"limits": limitsOK(),
-		})
+`, limitsOK()))
 		if res.Status == "Accepted" && strings.Contains(res.Stdout, "rc 0") {
 			t.Fatalf("mount escape: %q", res.Stdout)
 		}
 	})
 	t.Run("seccomp_ptrace", func(t *testing.T) {
-		res := httpRun(t, map[string]any{
-			"language": "python3",
-			"code": `import ctypes
+		res := httpRun(t, pyHTTP(`import ctypes
 libc=ctypes.CDLL(None, use_errno=True)
 rc=libc.ptrace(0,0,None,None)
 print('rc', rc, 'errno', ctypes.get_errno())
-`,
-			"limits": limitsOK(),
-		})
+`, limitsOK()))
 		if res.Status == "Accepted" && strings.Contains(res.Stdout, "rc 0") {
 			t.Fatalf("ptrace allowed: %s %q", res.Status, res.Stdout)
 		}
@@ -295,12 +366,8 @@ print('rc', rc, 'errno', ctypes.get_errno())
 			cwg.Add(1)
 			go func() {
 				defer cwg.Done()
-				b, _ := json.Marshal(map[string]any{
-					"language": "python3",
-					"code":     "print(1)\n",
-					"limits":   limitsOK(),
-				})
-				resp, err := http.Post("http://127.0.0.1:8888/api/v1/run", "application/json", bytes.NewReader(b))
+				b, _ := json.Marshal(pyHTTP("print(1)\n", limitsOK()))
+				resp, err := http.Post(httpBase+"/api/v1/run", "application/json", bytes.NewReader(b))
 				if err != nil {
 					mu.Lock()
 					errs = append(errs, err.Error())
@@ -355,15 +422,11 @@ func TestGRPCLanguagesAndSecurity(t *testing.T) {
 	}
 	for _, tc := range langs {
 		t.Run("grpc_"+tc.lang, func(t *testing.T) {
-			lim := &pb.Limits{CpuMs: 10000, ClockMs: 20000, MemoryKb: 512000, OutputKb: 1024, Proc: 128, StackKb: 65536, FileSizeKb: 65536}
+			lim := limitsOK()
 			if tc.lang == "go" {
-				lim.CpuMs, lim.ClockMs = 60000, 90000
+				lim = limitsGo()
 			}
-			res, err := cli.Run(ctx, &pb.RunRequest{
-				Language: tc.lang,
-				Code:     tc.code,
-				Limits:   lim,
-			})
+			res, err := cli.Run(ctx, langPB(tc.lang, tc.code, lim))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -374,11 +437,7 @@ func TestGRPCLanguagesAndSecurity(t *testing.T) {
 	}
 
 	t.Run("grpc_tle", func(t *testing.T) {
-		res, err := cli.Run(ctx, &pb.RunRequest{
-			Language: "python3",
-			Code:     "while True:\n pass\n",
-			Limits:   &pb.Limits{CpuMs: 200, ClockMs: 2000, MemoryKb: 65536, OutputKb: 256, Proc: 16},
-		})
+		res, err := cli.Run(ctx, pyPB("while True:\n pass\n", map[string]any{"cpu_ms": 200, "clock_ms": 2000, "memory_kb": 65536, "output_kb": 256, "proc": 16}))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -388,10 +447,9 @@ func TestGRPCLanguagesAndSecurity(t *testing.T) {
 	})
 
 	t.Run("grpc_async", func(t *testing.T) {
+		run := pyPB("print(99)\n", map[string]any{"cpu_ms": 2000, "clock_ms": 3000, "memory_kb": 65536, "output_kb": 256, "proc": 16})
 		sub, err := cli.Submit(ctx, &pb.SubmitRequest{
-			Language: "python3",
-			Code:     "print(99)\n",
-			Limits:   &pb.Limits{CpuMs: 2000, ClockMs: 3000, MemoryKb: 65536, OutputKb: 256, Proc: 16},
+			Files: run.Files, Steps: run.Steps, Limits: run.Limits,
 		})
 		if err != nil {
 			t.Fatal(err)

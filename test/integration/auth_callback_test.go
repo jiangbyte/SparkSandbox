@@ -169,7 +169,7 @@ Log:
 	}
 
 	// 无签名 → 401 包络
-	body := []byte(`{"language":"python3","code":"print(1)","limits":{"cpu_ms":2000,"clock_ms":5000,"memory_kb":65536}}`)
+	body, _ := json.Marshal(pyHTTP("print(1)", map[string]any{"cpu_ms": 2000, "clock_ms": 5000, "memory_kb": 65536}))
 	resp, err = http.Post(base+"/api/v1/run", "application/json", bytes.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
@@ -214,12 +214,9 @@ Log:
 	}
 
 	// Submit + callback
-	submitBody, _ := json.Marshal(map[string]any{
-		"language":     "python3",
-		"code":         "print(42)",
-		"callback_url": callbackURL,
-		"limits":       map[string]any{"cpu_ms": 2000, "clock_ms": 5000, "memory_kb": 65536},
-	})
+	submitMap := pyHTTP("print(42)", map[string]any{"cpu_ms": 2000, "clock_ms": 5000, "memory_kb": 65536})
+	submitMap["callback_url"] = callbackURL
+	submitBody, _ := json.Marshal(submitMap)
 	ts, sign = signReq("demo", "change-me", submitBody, "nonce-e2e-sub-0001")
 	req, _ = http.NewRequest(http.MethodPost, base+"/api/v1/tasks", bytes.NewReader(submitBody))
 	req.Header.Set("Content-Type", "application/json")
@@ -296,11 +293,7 @@ Log:
 		"x-sign", sign,
 	)
 	ctx := metadata.NewOutgoingContext(context.Background(), md)
-	run, err := cli.Run(ctx, &pb.RunRequest{
-		Language: "python3",
-		Code:     "print(7)",
-		Limits:   &pb.Limits{CpuMs: 2000, ClockMs: 5000, MemoryKb: 65536},
-	})
+	run, err := cli.Run(ctx, pyPB("print(7)", map[string]any{"cpu_ms": 2000, "clock_ms": 5000, "memory_kb": 65536}))
 	if err != nil {
 		t.Fatalf("grpc signed run: %v", err)
 	}
