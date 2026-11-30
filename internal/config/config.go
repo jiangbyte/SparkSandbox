@@ -1,0 +1,114 @@
+package config
+
+import (
+	"fmt"
+	"os"
+	"strings"
+
+	"github.com/jiangbyte/light-sandbox/pkg/auth"
+	"github.com/zeromicro/go-zero/rest"
+	"github.com/zeromicro/go-zero/zrpc"
+)
+
+// Config 单应用配置：HTTP + gRPC + 沙箱引擎。
+type Config struct {
+	rest.RestConf
+	RpcServerConf zrpc.RpcServerConf `json:",optional"`
+	Http          Toggle             `json:",optional"`
+	Grpc          Toggle             `json:",optional"`
+	Sandbox       SandboxConf
+	Auth          AuthConf
+	Callback      CallbackConf `json:",optional"`
+}
+
+// Toggle 协议开关。
+type Toggle struct {
+	Enabled bool `json:",default=true"`
+}
+
+// SandboxConf 执行引擎配置。
+type SandboxConf struct {
+	PoolSize       int        `json:",default=4"`
+	MaxConcurrent  int        `json:",default=8"`
+	WorkDir        string     `json:",default=/var/tmp/light-sandbox"`
+	CgroupRoot     string     `json:",optional"`
+	Seccomp        bool       `json:",default=true"`
+	NetworkDefault bool       `json:",default=false"`
+	RequireCgroup  bool       `json:",default=true"`
+	TaskTTLSeconds int        `json:",default=600"`
+	DefaultLimits  LimitsConf `json:",optional"`
+}
+
+// LimitsConf 默认资源限额。
+type LimitsConf struct {
+	CpuMs      int64 `json:",default=1000"`
+	ClockMs    int64 `json:",default=3000"`
+	MemoryKb   int64 `json:",default=262144"`
+	StackKb    int64 `json:",default=65536"`
+	OutputKb   int64 `json:",default=16384"`
+	Proc       int64 `json:",default=64"`
+	FileSizeKb int64 `json:",default=49152"`
+}
+
+// AccessKeyConf 一对公开 Id + 服务端 Secret。
+type AccessKeyConf struct {
+	Id     string `json:",optional"`
+	Secret string `json:",optional"`
+}
+
+// AuthConf 类微信签名鉴权（禁止 Bearer）。
+type AuthConf struct {
+	Enabled     bool            `json:",default=false"`
+	SkewSeconds int             `json:",default=300"`
+	AccessKeys  []AccessKeyConf `json:",optional"`
+	NonceMax    int             `json:",default=100000"`
+}
+
+// CallbackConf 异步任务完成回调。
+type CallbackConf struct {
+	TimeoutMs      int    `json:",default=3000"`
+	MaxRetries     int    `json:",default=3"`
+	RetryBackoffMs int    `json:",default=500"`
+	AllowPrivateIP bool   `json:",default=false"`
+	SignSecret     string `json:",optional"`
+	AccessKeyId    string `json:",optional"` // 回调签名使用的 access_key id
+}
+
+// Validate 启动校验。
+func (c *Config) Validate() error {
+	if c.Sandbox.WorkDir == "" {
+		return fmt.Errorf("Sandbox.WorkDir 不能为空")
+	}
+	if c.Auth.Enabled {
+		keys := c.ResolveAccessKeys()
+		if len(keys) == 0 {
+			return fmt.Errorf("Auth.Enabled 时必须配置 AccessKeys 或环境变量 SANDBOX_ACCESS_KEYS")
+		}
+	}
+	if c.Auth.SkewSeconds < 0 {
+		return fmt.Errorf("Auth.SkewSeconds 非法")
+	}
+	if c.Callback.MaxRetries < 0 || c.Callback.TimeoutMs < 0 || c.Callback.RetryBackoffMs < 0 {
+		return fmt.Errorf("Callback 重试/超时参数非法")
+	}
+	if c.MaxBytes < 0 {
+		return fmt.Errorf("MaxBytes 非法")
+	}
+	return nil
+}
+
+// ResolveAccessKeys 合并 yaml 与环境变量（环境变量优先覆盖同 Id）。
+func (c *Config) ResolveAccessKeys() map[string]string {
+	out := make(map[string]string)
+	for _, k := range c.Auth.AccessKeys {
+		id := strings.TrimSpace(k.Id)
+		secret := strings.TrimSpace(k.Secret)
+		if id != "" && secret != "" {
+			out[id] = secret
+		}
+	}
+	for id, secret := range auth.ParseAccessKeysEnv(os.Getenv("SANDBOX_ACCESS_KEYS")) {
+		out[id] = secret
+	}
+	return out
+}

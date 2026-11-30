@@ -1,0 +1,72 @@
+//go:build linux
+
+package security_test
+
+import (
+	"context"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/jiangbyte/light-sandbox/pkg/sandbox"
+)
+
+func TestMaxConcurrentBusy(t *testing.T) {
+	requirePython(t)
+	eng, err := sandbox.NewEngine(sandbox.EngineConfig{
+		WorkDir:       "/var/tmp/light-sandbox-sec-busy",
+		MaxConcurrent: 1,
+		Seccomp:       true,
+		RequireCgroup: true,
+		SelfPath:      findSelfBinary(t),
+		DefaultLimits: sandbox.DefaultLimits(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	lim := baseLimits()
+	lim.ClockMs = 3000
+	started := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		close(started)
+		_, _ = eng.Run(context.Background(), &sandbox.RunRequest{
+			Language: "python3",
+			Code:     "import time\ntime.sleep(1.5)\n",
+			Limits:   lim,
+		})
+	}()
+	<-started
+	// 稍等确保占住槽位
+	res, err := eng.Run(context.Background(), &sandbox.RunRequest{
+		Language: "python3",
+		Code:     "print(1)\n",
+		Limits:   lim,
+	})
+	if err == nil {
+		t.Fatalf("期望繁忙错误，却成功 status=%v", res)
+	}
+	if err != sandbox.ErrBusy {
+		t.Fatalf("期望 ErrBusy，得到 %v", err)
+	}
+	wg.Wait()
+}
+
+func TestWorkdirCleanup(t *testing.T) {
+	requirePython(t)
+	eng := newTestEngine(t, true)
+	first := runPython(t, eng, "open('leftover.txt','w').write('x')\nprint('wrote')\n", baseLimits())
+	if first.Status != sandbox.StatusAccepted {
+		t.Fatalf("准备文件失败 status=%s err=%q", first.Status, first.Stderr)
+	}
+	res := runPython(t, eng, "import os\nprint('exists', os.path.exists('leftover.txt'))\n", baseLimits())
+	if res.Status != sandbox.StatusAccepted {
+		t.Fatalf("status=%s stderr=%q msg=%q", res.Status, res.Stderr, res.Message)
+	}
+	if !strings.Contains(res.Stdout, "exists False") {
+		t.Fatalf("workdir 应被清理，得到 %q", res.Stdout)
+	}
+}

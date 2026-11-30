@@ -1,0 +1,310 @@
+//go:build linux
+
+package integration_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/jiangbyte/light-sandbox/pb"
+	"github.com/jiangbyte/light-sandbox/pkg/auth"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/metadata"
+)
+
+func freePort(t *testing.T) int {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	return ln.Addr().(*net.TCPAddr).Port
+}
+
+func signReq(accessKey, secret string, body []byte, nonce string) (ts, sign string) {
+	ts = fmt.Sprintf("%d", time.Now().Unix())
+	sign = auth.Sign(secret, auth.BuildCanonical(accessKey, ts, nonce, auth.BodySHA256Hex(body)))
+	return ts, sign
+}
+
+func TestAuthAndCallbackE2E(t *testing.T) {
+	bin := os.Getenv("LIGHT_SANDBOX_BIN")
+	if bin == "" {
+		bin = filepath.Join("..", "..", "bin", "light-sandbox")
+	}
+	if abs, err := filepath.Abs(bin); err == nil {
+		bin = abs
+	}
+	if _, err := os.Stat(bin); err != nil {
+		t.Skip("binary missing; run make build")
+	}
+
+	httpPort := freePort(t)
+	grpcPort := freePort(t)
+	promPort := freePort(t)
+	workDir := t.TempDir()
+
+	var cbHits atomic.Int32
+	var cbOK atomic.Bool
+	cb := http.Server{Addr: "127.0.0.1:0"}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/cb", func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		ak := r.Header.Get("X-Access-Key")
+		ts := r.Header.Get("X-Timestamp")
+		nonce := r.Header.Get("X-Nonce")
+		sign := r.Header.Get("X-Sign")
+		expect := auth.Sign("change-me", auth.BuildCanonical(ak, ts, nonce, auth.BodySHA256Hex(raw)))
+		if sign == expect && r.Header.Get("Idempotency-Key") != "" {
+			cbOK.Store(true)
+		}
+		cbHits.Add(1)
+		w.WriteHeader(200)
+	})
+	cb.Handler = mux
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go cb.Serve(ln)
+	defer cb.Close()
+	callbackURL := "http://" + ln.Addr().String() + "/cb"
+
+	cfg := fmt.Sprintf(`
+Name: light-sandbox-auth-test
+Host: 127.0.0.1
+Port: %d
+Timeout: 30000
+MaxBytes: 16777216
+Http:
+  Enabled: true
+Grpc:
+  Enabled: true
+RpcServerConf:
+  Name: auth-test.rpc
+  ListenOn: 127.0.0.1:%d
+  Timeout: 30000
+Prometheus:
+  Host: 127.0.0.1
+  Port: %d
+  Path: /metrics
+Sandbox:
+  PoolSize: 2
+  MaxConcurrent: 4
+  WorkDir: %s
+  Seccomp: true
+  NetworkDefault: false
+  RequireCgroup: true
+  TaskTTLSeconds: 120
+Auth:
+  Enabled: true
+  SkewSeconds: 300
+  AccessKeys:
+    - Id: demo
+      Secret: "change-me"
+Callback:
+  TimeoutMs: 2000
+  MaxRetries: 2
+  RetryBackoffMs: 50
+  AllowPrivateIP: true
+  SignSecret: "change-me"
+  AccessKeyId: demo
+Log:
+  ServiceName: auth-test
+  Mode: console
+  Level: error
+`, httpPort, grpcPort, promPort, workDir)
+
+	cfgPath := filepath.Join(t.TempDir(), "sandbox.yaml")
+	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := exec.Command(bin, "-f", cfgPath)
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = cmd.Process.Kill()
+		_, _ = cmd.Process.Wait()
+	}()
+
+	base := fmt.Sprintf("http://127.0.0.1:%d", httpPort)
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		resp, err := http.Get(base + "/api/v1/health")
+		if err == nil {
+			_ = resp.Body.Close()
+			if resp.StatusCode == 200 {
+				break
+			}
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	// /health 免鉴权
+	resp, err := http.Get(base + "/api/v1/health")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("health status=%d", resp.StatusCode)
+	}
+
+	// 无签名 → 401 包络
+	body := []byte(`{"language":"python3","code":"print(1)","limits":{"cpu_ms":2000,"clock_ms":5000,"memory_kb":65536}}`)
+	resp, err = http.Post(base+"/api/v1/run", "application/json", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if !strings.Contains(string(raw), `"code":401`) {
+		t.Fatalf("unsigned want 401: %s", raw)
+	}
+
+	// Bearer → 401
+	req, _ := http.NewRequest(http.MethodPost, base+"/api/v1/run", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer nope")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ = io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if !strings.Contains(string(raw), `"code":401`) {
+		t.Fatalf("bearer want 401: %s", raw)
+	}
+
+	// 合法签名 Run
+	ts, sign := signReq("demo", "change-me", body, "nonce-e2e-run-0001")
+	req, _ = http.NewRequest(http.MethodPost, base+"/api/v1/run", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Access-Key", "demo")
+	req.Header.Set("X-Timestamp", ts)
+	req.Header.Set("X-Nonce", "nonce-e2e-run-0001")
+	req.Header.Set("X-Sign", sign)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ = io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	var env envelope
+	if err := json.Unmarshal(raw, &env); err != nil || env.Code != 0 {
+		t.Fatalf("signed run: %s", raw)
+	}
+
+	// Submit + callback
+	submitBody, _ := json.Marshal(map[string]any{
+		"language":     "python3",
+		"code":         "print(42)",
+		"callback_url": callbackURL,
+		"limits":       map[string]any{"cpu_ms": 2000, "clock_ms": 5000, "memory_kb": 65536},
+	})
+	ts, sign = signReq("demo", "change-me", submitBody, "nonce-e2e-sub-0001")
+	req, _ = http.NewRequest(http.MethodPost, base+"/api/v1/tasks", bytes.NewReader(submitBody))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Access-Key", "demo")
+	req.Header.Set("X-Timestamp", ts)
+	req.Header.Set("X-Nonce", "nonce-e2e-sub-0001")
+	req.Header.Set("X-Sign", sign)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ = io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if err := json.Unmarshal(raw, &env); err != nil || env.Code != 0 {
+		t.Fatalf("submit: %s", raw)
+	}
+	var sub struct {
+		TaskId string `json:"task_id"`
+	}
+	_ = json.Unmarshal(env.Data, &sub)
+	if sub.TaskId == "" {
+		t.Fatalf("no task_id: %s", raw)
+	}
+
+	// GetTask 轮询
+	deadline = time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		nonce := fmt.Sprintf("nonce-e2e-get-%d", time.Now().UnixNano())
+		ts, sign = signReq("demo", "change-me", nil, nonce)
+		req, _ = http.NewRequest(http.MethodGet, base+"/api/v1/tasks/"+sub.TaskId, nil)
+		req.Header.Set("X-Access-Key", "demo")
+		req.Header.Set("X-Timestamp", ts)
+		req.Header.Set("X-Nonce", nonce)
+		req.Header.Set("X-Sign", sign)
+		resp, err = http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ = io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		var env2 envelope
+		_ = json.Unmarshal(raw, &env2)
+		var task struct {
+			State string `json:"state"`
+		}
+		_ = json.Unmarshal(env2.Data, &task)
+		if task.State == "done" || task.State == "failed" {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	deadline = time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) && !cbOK.Load() {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !cbOK.Load() || cbHits.Load() < 1 {
+		t.Fatalf("callback not received/verified hits=%d", cbHits.Load())
+	}
+
+	// gRPC metadata 签名
+	conn, err := grpc.NewClient(fmt.Sprintf("127.0.0.1:%d", grpcPort), grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	cli := pb.NewSandboxClient(conn)
+	nonce := "nonce-e2e-grpc-0001"
+	ts, sign = signReq("demo", "change-me", nil, nonce)
+	md := metadata.Pairs(
+		"x-access-key", "demo",
+		"x-timestamp", ts,
+		"x-nonce", nonce,
+		"x-sign", sign,
+	)
+	ctx := metadata.NewOutgoingContext(context.Background(), md)
+	run, err := cli.Run(ctx, &pb.RunRequest{
+		Language: "python3",
+		Code:     "print(7)",
+		Limits:   &pb.Limits{CpuMs: 2000, ClockMs: 5000, MemoryKb: 65536},
+	})
+	if err != nil {
+		t.Fatalf("grpc signed run: %v", err)
+	}
+	if run.ExitCode != 0 {
+		t.Fatalf("grpc exit=%d msg=%s", run.ExitCode, run.Message)
+	}
+}

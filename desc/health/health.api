@@ -1,0 +1,24 @@
+syntax = "v1"
+
+type HealthReq {
+}
+
+type HealthResp {
+	Ok            bool   `json:"ok"`
+	Cgroup        bool   `json:"cgroup"`
+	CgroupVersion string `json:"cgroup_version,optional"`
+	CgroupRoot    string `json:"cgroup_root,optional"`
+	PoolSize      int    `json:"pool_size"`
+	MaxConcurrent int    `json:"max_concurrent"`
+	InFlight      int64  `json:"in_flight"`
+	Seccomp       bool   `json:"seccomp"`
+}
+
+@server (
+	prefix: /api/v1
+	group:  health
+)
+service sandbox-api {
+	@handler Health
+	get /health (HealthReq) returns (HealthResp)
+}

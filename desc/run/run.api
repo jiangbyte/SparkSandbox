@@ -1,0 +1,73 @@
+syntax = "v1"
+
+type Limits {
+	CpuMs      int64 `json:"cpu_ms,optional"`
+	ClockMs    int64 `json:"clock_ms,optional"`
+	MemoryKb   int64 `json:"memory_kb,optional"`
+	StackKb    int64 `json:"stack_kb,optional"`
+	OutputKb   int64 `json:"output_kb,optional"`
+	Proc       int64 `json:"proc,optional"`
+	Network    bool  `json:"network,optional"`
+	FileSizeKb int64 `json:"file_size_kb,optional"`
+}
+
+type FileContent {
+	Path    string `json:"path"`
+	Content string `json:"content"`
+}
+
+type TestCase {
+	Id    string `json:"id,optional"`
+	Stdin string `json:"stdin,optional"`
+}
+
+type CaseResult {
+	Id         string `json:"id,optional"`
+	Status     string `json:"status"`
+	ExitCode   int    `json:"exit_code"`
+	Signal     int    `json:"signal,optional"`
+	TimeMs     int64  `json:"time_ms"`
+	WallTimeMs int64  `json:"wall_time_ms,optional"`
+	MemoryKb   int64  `json:"memory_kb"`
+	Stdout     string `json:"stdout"`
+	Stderr     string `json:"stderr"`
+	Message    string `json:"message,optional"`
+	OomKilled  bool   `json:"oom_killed,optional"`
+}
+
+type RunReq {
+	Language   string        `json:"language,optional"`
+	Code       string        `json:"code,optional"`
+	Files      []FileContent `json:"files,optional"`
+	Command    []string      `json:"command,optional"`
+	Args       []string      `json:"args,optional"`
+	Stdin      string        `json:"stdin,optional"`
+	TestCases  []TestCase    `json:"test_cases,optional"`
+	StopOnFail bool          `json:"stop_on_fail,optional"`
+	Env        []string      `json:"env,optional"`
+	Limits     Limits        `json:"limits,optional"`
+}
+
+type RunResp {
+	Status     string       `json:"status"`
+	ExitCode   int          `json:"exit_code"`
+	Signal     int          `json:"signal,optional"`
+	TimeMs     int64        `json:"time_ms"`
+	WallTimeMs int64        `json:"wall_time_ms,optional"`
+	MemoryKb   int64        `json:"memory_kb"`
+	Stdout     string       `json:"stdout"`
+	Stderr     string       `json:"stderr"`
+	Message    string       `json:"message,optional"`
+	OomKilled  bool         `json:"oom_killed,optional"`
+	Cases      []CaseResult `json:"cases,optional"`
+}
+
+@server (
+	prefix: /api/v1
+	group:  run
+	middleware: Auth
+)
+service sandbox-api {
+	@handler Run
+	post /run (RunReq) returns (RunResp)
+}

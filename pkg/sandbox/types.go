@@ -1,0 +1,148 @@
+package sandbox
+
+import "time"
+
+// Status 表示单次执行的结算状态。
+type Status string
+
+const (
+	StatusAccepted         Status = "Accepted"
+	StatusTLE              Status = "TimeLimitExceeded"
+	StatusMLE              Status = "MemoryLimitExceeded"
+	StatusOLE              Status = "OutputLimitExceeded"
+	StatusNonZeroExit      Status = "NonZeroExit"
+	StatusSignalled        Status = "Signalled"
+	StatusDangerousSyscall Status = "DangerousSyscall"
+	StatusFileError        Status = "FileError"
+	StatusInternalError    Status = "InternalError"
+)
+
+// Limits 单次执行的资源上限。
+type Limits struct {
+	CPUMs     int64 `json:"cpu_ms"`
+	ClockMs   int64 `json:"clock_ms"`
+	MemoryKb  int64 `json:"memory_kb"`
+	StackKb   int64 `json:"stack_kb"`
+	OutputKb  int64 `json:"output_kb"`
+	Proc      int64 `json:"proc"`
+	Network   bool  `json:"network"`
+	FileSizeKb int64 `json:"file_size_kb"`
+}
+
+// FileContent 写入沙箱工作目录的文件。
+type FileContent struct {
+	Path    string `json:"path"`
+	Content []byte `json:"content"`
+}
+
+// TestCase 单个测试点输入（OJ 多测：编译一次，按点多次运行）。
+type TestCase struct {
+	ID    string `json:"id,omitempty"`
+	Stdin string `json:"stdin"`
+}
+
+// RunRequest 一次同步执行请求。
+type RunRequest struct {
+	Language   string        `json:"language"`
+	Code       string        `json:"code"`
+	Files      []FileContent `json:"files"`
+	Command    []string      `json:"command"`
+	Args       []string      `json:"args"`
+	Stdin      string        `json:"stdin"`                // 单测兼容；与 TestCases 同时存在时以 TestCases 为准
+	TestCases   []TestCase `json:"test_cases,omitempty"` // 多测：每项单独跑一遍运行步
+	StopOnFail  bool       `json:"stop_on_fail,omitempty"`
+	CallbackURL string     `json:"callback_url,omitempty"` // 异步任务终态回调（仅 Submit 使用）
+	Env         []string   `json:"env"`
+	Limits      Limits     `json:"limits"`
+}
+
+// CaseResult 单个测试点的运行结果。
+type CaseResult struct {
+	ID         string `json:"id,omitempty"`
+	Status     Status `json:"status"`
+	ExitCode   int    `json:"exit_code"`
+	Signal     int    `json:"signal,omitempty"`
+	TimeMs     int64  `json:"time_ms"`
+	WallTimeMs int64  `json:"wall_time_ms"`
+	MemoryKb   int64  `json:"memory_kb"`
+	Stdout     string `json:"stdout"`
+	Stderr     string `json:"stderr"`
+	Message    string `json:"message,omitempty"`
+	OOMKilled  bool   `json:"oom_killed,omitempty"`
+}
+
+// RunResult 一次执行结果（多测时 Cases 有值，顶层为汇总）。
+type RunResult struct {
+	Status     Status       `json:"status"`
+	ExitCode   int          `json:"exit_code"`
+	Signal     int          `json:"signal,omitempty"`
+	TimeMs     int64        `json:"time_ms"`      // 多测：各点 CPU 峰值
+	WallTimeMs int64        `json:"wall_time_ms"` // 多测：各点墙钟之和
+	MemoryKb   int64        `json:"memory_kb"`    // 多测：各点内存峰值
+	Stdout     string       `json:"stdout"`
+	Stderr     string       `json:"stderr"`
+	Message    string       `json:"message,omitempty"`
+	OOMKilled  bool         `json:"oom_killed,omitempty"`
+	Cases      []CaseResult `json:"cases,omitempty"`
+}
+
+// MaxTestCases 单次请求最多测试点数，防止滥用。
+const MaxTestCases = 64
+
+// EngineConfig 执行引擎配置。
+type EngineConfig struct {
+	PoolSize        int
+	MaxConcurrent   int
+	WorkDir         string
+	CgroupRoot      string
+	Seccomp         bool
+	NetworkDefault  bool
+	RequireCgroup   bool
+	TaskTTL         time.Duration
+	DefaultLimits   Limits
+	RunAsUID        int
+	RunAsGID        int
+	SelfPath        string // 可选：沙箱引导可执行文件，默认 os.Executable
+}
+
+// DefaultLimits 返回安全的默认限额。
+func DefaultLimits() Limits {
+	return Limits{
+		CPUMs:      1000,
+		ClockMs:    3000,
+		MemoryKb:   262144,
+		StackKb:    65536,
+		OutputKb:   16384,
+		Proc:       64,
+		Network:    false,
+		FileSizeKb: 49152,
+	}
+}
+
+// MergeLimits 用默认值补齐未设置字段（0 表示未设置，Network 单独处理）。
+func MergeLimits(base, override Limits) Limits {
+	out := base
+	if override.CPUMs > 0 {
+		out.CPUMs = override.CPUMs
+	}
+	if override.ClockMs > 0 {
+		out.ClockMs = override.ClockMs
+	}
+	if override.MemoryKb > 0 {
+		out.MemoryKb = override.MemoryKb
+	}
+	if override.StackKb > 0 {
+		out.StackKb = override.StackKb
+	}
+	if override.OutputKb > 0 {
+		out.OutputKb = override.OutputKb
+	}
+	if override.Proc > 0 {
+		out.Proc = override.Proc
+	}
+	if override.FileSizeKb > 0 {
+		out.FileSizeKb = override.FileSizeKb
+	}
+	out.Network = override.Network
+	return out
+}

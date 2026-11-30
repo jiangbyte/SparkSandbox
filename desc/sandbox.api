@@ -1,0 +1,15 @@
+syntax = "v1"
+
+info (
+	title:   "light-sandbox"
+	desc:    "代码沙箱服务"
+	author:  "charlie"
+	version: "1.0"
+)
+
+import (
+	"run/run.api"
+	"task/task.api"
+	"health/health.api"
+)
+

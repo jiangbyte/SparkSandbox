@@ -1,0 +1,46 @@
+syntax = "v1"
+
+type SubmitReq {
+	Language    string        `json:"language,optional"`
+	Code        string        `json:"code,optional"`
+	Files       []FileContent `json:"files,optional"`
+	Command     []string      `json:"command,optional"`
+	Args        []string      `json:"args,optional"`
+	Stdin       string        `json:"stdin,optional"`
+	TestCases   []TestCase    `json:"test_cases,optional"`
+	StopOnFail  bool          `json:"stop_on_fail,optional"`
+	CallbackUrl string        `json:"callback_url,optional"`
+	Env         []string      `json:"env,optional"`
+	Limits      Limits        `json:"limits,optional"`
+}
+
+type SubmitResp {
+	TaskId string `json:"task_id"`
+	State  string `json:"state"`
+}
+
+type GetTaskReq {
+	Id string `path:"id"`
+}
+
+type GetTaskResp {
+	TaskId    string   `json:"task_id"`
+	State     string   `json:"state"`
+	Error     string   `json:"error,optional"`
+	CreatedAt int64    `json:"created_at,optional"`
+	UpdatedAt int64    `json:"updated_at,optional"`
+	Result    *RunResp `json:"result,optional"`
+}
+
+@server (
+	prefix: /api/v1
+	group:  task
+	middleware: Auth
+)
+service sandbox-api {
+	@handler SubmitTask
+	post /tasks (SubmitReq) returns (SubmitResp)
+
+	@handler GetTask
+	get /tasks/:id (GetTaskReq) returns (GetTaskResp)
+}

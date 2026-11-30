@@ -1,0 +1,61 @@
+Name: light-sandbox
+Host: 0.0.0.0
+Port: 8888
+Timeout: 30000
+MaxBytes: 16777216
+
+Http:
+  Enabled: true
+Grpc:
+  Enabled: true
+
+RpcServerConf:
+  Name: light-sandbox.rpc
+  ListenOn: 0.0.0.0:8889
+  Timeout: 30000
+  Prometheus:
+    Host: 0.0.0.0
+    Port: 9092
+    Path: /metrics
+
+Prometheus:
+  Host: 0.0.0.0
+  Port: 9091
+  Path: /metrics
+
+Sandbox:
+  PoolSize: 4
+  MaxConcurrent: 8
+  WorkDir: /var/tmp/light-sandbox
+  Seccomp: true
+  NetworkDefault: false
+  RequireCgroup: true
+  TaskTTLSeconds: 600
+  DefaultLimits:
+    CpuMs: 1000
+    ClockMs: 3000
+    MemoryKb: 262144
+    StackKb: 65536
+    OutputKb: 16384
+    Proc: 64
+    FileSizeKb: 49152
+
+Auth:
+  Enabled: false
+  SkewSeconds: 300
+  AccessKeys:
+    - Id: demo
+      Secret: "change-me"
+
+Callback:
+  TimeoutMs: 3000
+  MaxRetries: 3
+  RetryBackoffMs: 500
+  AllowPrivateIP: false
+  SignSecret: ""
+  AccessKeyId: demo
+
+Log:
+  ServiceName: light-sandbox
+  Mode: console
+  Level: info
