@@ -2,7 +2,7 @@
 
 # light-sandbox
 
-**基于 go-zero 的自研 Linux 代码沙箱**
+**基于 go-zero 的 Linux 代码沙箱**
 
 OJ 判题 · LLM 代码执行 · HTTP + gRPC 单二进制 · 不依赖 Docker / criyle / 第三方沙箱库
 
@@ -33,7 +33,7 @@ OJ 判题 · LLM 代码执行 · HTTP + gRPC 单二进制 · 不依赖 Docker / 
 ## 技术选型
 
 - 运行时：Go 1.27 · [go-zero](https://github.com/zeromicro/go-zero) · gRPC
-- 隔离：自研 `pkg/sandbox/linux`（namespaces / cgroup / mount mask / seccomp）
+- 隔离：`pkg/sandbox/linux`（namespaces / cgroup / mount mask / seccomp）
 - 契约：`desc/*.api`（HTTP）· `pb/sandbox.proto`（gRPC）
 
 ```text
