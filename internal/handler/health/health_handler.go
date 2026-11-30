@@ -6,6 +6,7 @@ package health
 import (
 	"net/http"
 
+	"github.com/jiangbyte/light-sandbox/common/response"
 	"github.com/jiangbyte/light-sandbox/internal/logic/health"
 	"github.com/jiangbyte/light-sandbox/internal/svc"
 	"github.com/jiangbyte/light-sandbox/internal/types"
@@ -15,7 +16,7 @@ import (
 func HealthHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req types.HealthReq
-		if err := httpx.Parse(r, &req); err != nil {
+		if err := response.Parse(r, &req); err != nil {
 			httpx.ErrorCtx(r.Context(), w, err)
 			return
 		}

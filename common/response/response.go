@@ -20,10 +20,12 @@ type Body struct {
 
 const (
 	codeOK           = 0
+	codeBadRequest   = 400
 	codeInternalFail = -1
 	codeNotFound     = 404
 	codeNotAllowed   = 405
 	msgOK            = "成功"
+	msgBadRequest    = "请求参数错误"
 	msgInternalFail  = "系统内部错误"
 	msgNotFound      = "接口不存在"
 	msgNotAllowed    = "请求方法不允许"
@@ -40,7 +42,7 @@ func Setup() {
 		}
 	})
 
-	// 2. 失败响应：优先映射业务 CodeError；其余记日志后返回通用失败体
+	// 2. 失败响应：业务 CodeError 原样映射；其余记日志后返回通用失败体
 	httpx.SetErrorHandlerCtx(func(ctx context.Context, err error) (int, any) {
 		var ce *errorx.CodeError
 		if errors.As(err, &ce) && ce != nil {
@@ -55,6 +57,14 @@ func Setup() {
 			Message: msgInternalFail,
 		}
 	})
+}
+
+// Parse 解析请求并统一转为业务 400，避免 httpx 原始错误落到 code=-1。
+func Parse(r *http.Request, v any) error {
+	if err := httpx.Parse(r, v); err != nil {
+		return errorx.New(codeBadRequest, msgBadRequest)
+	}
+	return nil
 }
 
 // RestOptions 路由级 404/405 也走统一 JSON 包络，供 MustNewServer 使用。

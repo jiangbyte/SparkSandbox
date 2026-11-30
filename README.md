@@ -100,17 +100,19 @@ curl -s localhost:8888/api/v1/run -H 'Content-Type: application/json' -d '{
 
 ### 统一包络（仅 HTTP）
 
-成功与业务失败均多为 HTTP `200`，以包络里的 `code` 为准：
+所有 HTTP 业务接口（含鉴权失败、参数错误、404/405）均走 `{ code, message, data }` 包络；成功与业务失败 HTTP 状态多为 `200`，以包络里的 `code` 为准（路由不存在/方法不允许仍为 404/405 状态码 + 同结构 JSON）。
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
-| `code` | int | `0` 成功；`401` 未授权；`404` 任务/路由不存在；`429` 繁忙；`-1` 未映射内部错误等 |
+| `code` | int | `0` 成功；`400` 参数错误；`401` 未授权；`404` 任务/路由不存在；`429` 繁忙；`-1` 未映射内部错误等 |
 | `message` | string | 提示文案 |
 | `data` | object \| null | 成功时的业务体；失败时通常省略 |
 
 ```json
 { "code": 0, "message": "成功", "data": { } }
 ```
+
+实现：`common/response.Setup()` + handler 侧 `OkJsonCtx` / `ErrorCtx`；解析失败经 `response.Parse` 固定为 `code=400`。
 
 gRPC **无**该包络，直接返回 protobuf 消息；错误用 gRPC status（如 `Unauthenticated` / `NotFound` / `ResourceExhausted`）。
 

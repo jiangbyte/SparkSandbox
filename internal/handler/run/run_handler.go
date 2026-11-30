@@ -6,6 +6,7 @@ package run
 import (
 	"net/http"
 
+	"github.com/jiangbyte/light-sandbox/common/response"
 	"github.com/jiangbyte/light-sandbox/internal/logic/run"
 	"github.com/jiangbyte/light-sandbox/internal/svc"
 	"github.com/jiangbyte/light-sandbox/internal/types"
@@ -15,7 +16,7 @@ import (
 func RunHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req types.RunReq
-		if err := httpx.Parse(r, &req); err != nil {
+		if err := response.Parse(r, &req); err != nil {
 			httpx.ErrorCtx(r.Context(), w, err)
 			return
 		}
