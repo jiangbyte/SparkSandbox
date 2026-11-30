@@ -1,7 +1,9 @@
 /bin/
 *.exe
-*.test
 *.out
+*.test
+!Dockerfile.test
+!**/Dockerfile.test
 .idea/
 .vscode/
 .cursor/
