@@ -6,7 +6,8 @@
 
 OJ 判题 · LLM 代码执行 · HTTP + gRPC 单二进制 · 不依赖 Docker / criyle / 第三方沙箱库
 
-> 本仓库 `main` 为 Go 重写版。旧版（Python 编排 + C++ 引擎 FastAPI 服务）保留在 [`py-version`](https://github.com/jiangfolio/SparkSandbox/tree/py-version) 分支，仅供参考，不再作为默认开发线。
+> 本仓库 `main` 为 Go 重写版。旧版（Python 编排 + C++ 引擎 FastAPI 服务）保留在 [`py-version`](https://github.com/jiangfolio/light-sandbox/tree/py-version) 分支，仅供参考，不再作为默认开发线。
+
 
 [![Go](https://img.shields.io/badge/Go-1.27+-00ADD8?logo=go&logoColor=white)](https://go.dev/)
 [![go-zero](https://img.shields.io/badge/go--zero-1.9.2-blue)](https://go-zero.dev/)
