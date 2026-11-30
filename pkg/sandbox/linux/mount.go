@@ -38,7 +38,11 @@ func setupMountNamespace(hostWorkDir, workMount string, roBinds []string) error 
 		return fmt.Errorf("bind workspace: %w", err)
 	}
 
-	// 3. 系统路径只读重挂（不开放整个 /home）
+	// 3. 先盖敏感文件（须在 /etc 只读重挂之前，否则 bind 会 EROFS）
+	if err := maskSensitiveFiles(workMount); err != nil {
+		_ = err
+	}
+	// 4. 系统路径只读重挂（不开放整个 /home）；容器内 REC remount 可能失败，回退非 REC
 	roPaths := []string{
 		"/bin", "/sbin", "/usr", "/lib", "/lib64", "/lib32",
 		"/etc", "/opt",
@@ -47,13 +51,12 @@ func setupMountNamespace(hostWorkDir, workMount string, roBinds []string) error 
 		if st, err := os.Stat(p); err != nil || !st.IsDir() {
 			continue
 		}
-		if err := unix.Mount(p, p, "", unix.MS_BIND|unix.MS_REC, ""); err != nil {
-			continue
+		if err := remountReadOnly(p); err != nil {
+			_ = err
 		}
-		_ = unix.Mount(p, p, "", unix.MS_BIND|unix.MS_REC|unix.MS_REMOUNT|unix.MS_RDONLY|unix.MS_NOSUID|unix.MS_NODEV, "")
 	}
 
-	// 4. 先把将被屏蔽树下的工具链 stash 到作业挂载点（屏蔽后按原路径挂回）
+	// 5. 先把将被屏蔽树下的工具链 stash 到作业挂载点（屏蔽后按原路径挂回）
 	type stashBind struct {
 		Target string
 		Stash  string
@@ -175,6 +178,54 @@ func setupMountNamespace(hostWorkDir, workMount string, roBinds []string) error 
 	_ = unix.Sethostname([]byte("sandbox"))
 	if err := unix.Chdir(workMount); err != nil {
 		return fmt.Errorf("chdir workspace: %w", err)
+	}
+	return nil
+}
+
+// remountReadOnly 将路径 bind 后只读重挂；优先 MS_REC，失败则非递归。
+func remountReadOnly(p string) error {
+	flags := uintptr(unix.MS_BIND | unix.MS_REC)
+	if err := unix.Mount(p, p, "", flags, ""); err != nil {
+		flags = unix.MS_BIND
+		if err := unix.Mount(p, p, "", flags, ""); err != nil {
+			return err
+		}
+	}
+	ro := flags | unix.MS_REMOUNT | unix.MS_RDONLY | unix.MS_NOSUID | unix.MS_NODEV
+	if err := unix.Mount(p, p, "", ro, ""); err != nil {
+		ro = unix.MS_BIND | unix.MS_REMOUNT | unix.MS_RDONLY | unix.MS_NOSUID | unix.MS_NODEV
+		if err := unix.Mount(p, p, "", ro, ""); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// maskSensitiveFiles 用空文件 RO bind 覆盖敏感文件，避免容器内 world-readable shadow。
+func maskSensitiveFiles(workMount string) error {
+	files := []string{
+		"/etc/shadow", "/etc/gshadow", "/etc/sudoers",
+		"/etc/shadow-", "/etc/gshadow-",
+	}
+	stashDir := filepath.Join(workMount, ".filemask")
+	if err := os.MkdirAll(stashDir, 0o755); err != nil {
+		return err
+	}
+	for i, p := range files {
+		if _, err := os.Stat(p); err != nil {
+			continue
+		}
+		empty := filepath.Join(stashDir, strconv.Itoa(i))
+		f, err := os.OpenFile(empty, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o000)
+		if err != nil {
+			continue
+		}
+		_ = f.Close()
+		_ = os.Chmod(empty, 0o000)
+		if err := unix.Mount(empty, p, "", unix.MS_BIND, ""); err != nil {
+			continue
+		}
+		_ = unix.Mount(p, p, "", unix.MS_BIND|unix.MS_REMOUNT|unix.MS_RDONLY|unix.MS_NOSUID|unix.MS_NODEV, "")
 	}
 	return nil
 }
