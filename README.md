@@ -8,11 +8,11 @@ OJ 判题 · LLM 代码执行 · HTTP + gRPC 单二进制 · 不依赖 Docker / 
 
 > 本仓库 `main` 为 Go 重写版。旧版（Python 编排 + C++ 引擎 FastAPI 服务）保留在 [`py-version`](https://github.com/jiangfolio/light-sandbox/tree/py-version) 分支，仅供参考，不再作为默认开发线。
 
-
 [![Go](https://img.shields.io/badge/Go-1.27+-00ADD8?logo=go&logoColor=white)](https://go.dev/)
 [![go-zero](https://img.shields.io/badge/go--zero-1.9.2-blue)](https://go-zero.dev/)
 [![gRPC](https://img.shields.io/badge/gRPC-supported-244c5a?logo=grpc&logoColor=white)](https://grpc.io/)
 [![Platform](https://img.shields.io/badge/Platform-Linux-FCC624?logo=linux&logoColor=black)](https://kernel.org/)
+[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](./LICENSE)
 
 </div>
 
@@ -84,9 +84,11 @@ make run
 
 配置文件：[`etc/sandbox.yaml`](etc/sandbox.yaml)。更多命令见 `make help`。
 
-### 同步执行
-
 ```bash
+# 健康检查
+curl -s localhost:8888/api/v1/health
+
+# 同步执行
 curl -s localhost:8888/api/v1/run -H 'Content-Type: application/json' -d '{
   "language": "python3",
   "code": "print(1+1)",
@@ -94,7 +96,138 @@ curl -s localhost:8888/api/v1/run -H 'Content-Type: application/json' -d '{
 }'
 ```
 
-多测点（编译一次）：
+## API 约定
+
+### 统一包络（仅 HTTP）
+
+成功与业务失败均多为 HTTP `200`，以包络里的 `code` 为准：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `code` | int | `0` 成功；`401` 未授权；`404` 任务/路由不存在；`429` 繁忙；`-1` 未映射内部错误等 |
+| `message` | string | 提示文案 |
+| `data` | object \| null | 成功时的业务体；失败时通常省略 |
+
+```json
+{ "code": 0, "message": "成功", "data": { } }
+```
+
+gRPC **无**该包络，直接返回 protobuf 消息；错误用 gRPC status（如 `Unauthenticated` / `NotFound` / `ResourceExhausted`）。
+
+### 接口一览
+
+| 协议 | 方法 | 路径 / RPC | 鉴权 | 说明 |
+| --- | --- | --- | --- | --- |
+| HTTP | GET | `/api/v1/health` | 否 | 健康与池状态 |
+| HTTP | POST | `/api/v1/run` | Auth 开启时 | 同步执行 |
+| HTTP | POST | `/api/v1/tasks` | Auth 开启时 | 异步提交 |
+| HTTP | GET | `/api/v1/tasks/:id` | Auth 开启时 | 查询任务 |
+| gRPC | — | `sandbox.Sandbox/Health` | 否 | 同健康检查 |
+| gRPC | — | `sandbox.Sandbox/Run` | Auth 开启时 | 同步执行 |
+| gRPC | — | `sandbox.Sandbox/Submit` | Auth 开启时 | 异步提交 |
+| gRPC | — | `sandbox.Sandbox/GetTask` | Auth 开启时 | 查询任务 |
+
+HTTP JSON 字段名与下表一致；gRPC 为同义 snake_case（见 [`pb/sandbox.proto`](pb/sandbox.proto)）。`FileContent.content`：HTTP 为字符串，gRPC 为 `bytes`。
+
+### 公共类型
+
+#### `Limits`（资源限额；`0` / 省略表示用服务端默认）
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `cpu_ms` | int64 | 否 | CPU 时间上限（毫秒） |
+| `clock_ms` | int64 | 否 | 墙钟时间上限（毫秒） |
+| `memory_kb` | int64 | 否 | 内存上限（KiB） |
+| `stack_kb` | int64 | 否 | 栈上限（KiB） |
+| `output_kb` | int64 | 否 | stdout+stderr 捕获上限（KiB） |
+| `proc` | int64 | 否 | 进程数上限 |
+| `network` | bool | 否 | 是否允许网络（默认跟随 `Sandbox.NetworkDefault`，一般为 `false`） |
+| `file_size_kb` | int64 | 否 | 单文件大小上限（KiB） |
+
+#### `FileContent`
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `path` | string | 是 | 相对工作目录的路径 |
+| `content` | string / bytes | 是 | 文件内容 |
+
+#### `TestCase`
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `id` | string | 否 | 测点 ID，回写到 `cases[].id` |
+| `stdin` | string | 否 | 该测点标准输入 |
+
+单次请求最多 **64** 个测点。若同时传 `stdin` 与 `test_cases`，以 `test_cases` 为准。
+
+#### `CaseResult` / 单次运行结果字段
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `id` | string | 测点 ID（多测时） |
+| `status` | string | 见下方状态枚举 |
+| `exit_code` | int | 进程退出码 |
+| `signal` | int | 终止信号（若有） |
+| `time_ms` | int64 | CPU 时间（ms）；多测顶层为各点峰值 |
+| `wall_time_ms` | int64 | 墙钟时间（ms）；多测顶层为各点之和 |
+| `memory_kb` | int64 | 峰值内存（KiB）；多测顶层为各点峰值 |
+| `stdout` | string | 标准输出 |
+| `stderr` | string | 标准错误 |
+| `message` | string | 补充说明 |
+| `oom_killed` | bool | 是否因 cgroup OOM 被杀 |
+| `cases` | `CaseResult[]` | 仅顶层多测结果有：各测点明细 |
+
+#### `status` 枚举
+
+| 值 | 含义 |
+| --- | --- |
+| `Accepted` | 正常结束（exit 0，未超限） |
+| `TimeLimitExceeded` | CPU 或墙钟超时 |
+| `MemoryLimitExceeded` | 内存超限 / OOM |
+| `OutputLimitExceeded` | 输出超限 |
+| `NonZeroExit` | 非零退出 |
+| `Signalled` | 被信号终止 |
+| `DangerousSyscall` | seccomp 拦截危险调用 |
+| `FileError` | 文件/路径类错误 |
+| `InternalError` | 内部错误 |
+
+### `GET /api/v1/health`
+
+请求：无 query / body。
+
+响应 `data`：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `ok` | bool | 服务是否可用 |
+| `cgroup` | bool | cgroup 是否可用 |
+| `cgroup_version` | string | 可选，cgroup 版本信息 |
+| `cgroup_root` | string | 可选，cgroup 根路径 |
+| `pool_size` | int | 工作池大小 |
+| `max_concurrent` | int | 最大并发 |
+| `in_flight` | int64 | 当前进行中任务数 |
+| `seccomp` | bool | 是否启用 seccomp |
+
+### `POST /api/v1/run`（同步）
+
+请求 body：
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `language` | string | 与 `command` 二选一 | 语言：`python3`/`python`/`py`、`c`、`cpp`/`c++`、`java`、`go`/`golang`、`node`/`js` 等 |
+| `code` | string | 否 | 源码；有值时写入默认文件名（如 `main.py`） |
+| `files` | `FileContent[]` | 否 | 额外写入工作目录的文件 |
+| `command` | string[] | 与 `language` 二选一 | 自定义可执行命令（跳过语言预设） |
+| `args` | string[] | 否 | 追加到运行命令的参数 |
+| `stdin` | string | 否 | 单测标准输入 |
+| `test_cases` | `TestCase[]` | 否 | 多测输入；编译一次、按点运行 |
+| `stop_on_fail` | bool | 否 | 多测时遇非 Accepted 是否停止后续测点 |
+| `env` | string[] | 否 | 额外环境变量，形如 `KEY=VALUE` |
+| `limits` | `Limits` | 否 | 资源限额 |
+
+响应 `data`：见「`CaseResult` / 单次运行结果字段」。多测时含 `cases`，顶层为汇总。
+
+示例：
 
 ```bash
 curl -s localhost:8888/api/v1/run -H 'Content-Type: application/json' -d '{
@@ -109,29 +242,65 @@ curl -s localhost:8888/api/v1/run -H 'Content-Type: application/json' -d '{
 }'
 ```
 
-### 异步任务
+### `POST /api/v1/tasks`（异步提交）
 
-```bash
-# 提交
-curl -s localhost:8888/api/v1/tasks -H 'Content-Type: application/json' -d '{
-  "language": "python3",
-  "code": "print(42)",
-  "callback_url": "https://biz.example.com/sandbox/callback"
-}'
+请求 body：与 `POST /run` 相同，另增：
 
-# 轮询
-curl -s localhost:8888/api/v1/tasks/<task_id>
-```
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `callback_url` | string | 否 | 终态回调 URL（仅 `http`/`https`；默认拒私网） |
 
-状态机：`pending` → `running` → `done` | `failed`。轮询与回调可并存。
+响应 `data`：
 
-### 健康检查
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `task_id` | string | 任务 ID |
+| `state` | string | 初始一般为 `pending` |
 
-```bash
-curl -s localhost:8888/api/v1/health
-```
+### `GET /api/v1/tasks/:id`（查询任务）
 
-`/api/v1/health` **免鉴权**。
+路径参数：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `id` | string | 即 `task_id` |
+
+响应 `data`：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `task_id` | string | 任务 ID |
+| `state` | string | `pending` \| `running` \| `done` \| `failed` |
+| `error` | string | 失败时的错误信息（可选） |
+| `created_at` | int64 | 创建时间 Unix 秒 |
+| `updated_at` | int64 | 更新时间 Unix 秒 |
+| `result` | object | 终态且成功执行时的运行结果，结构同 `POST /run` 的 `data` |
+
+状态机：`pending` → `running` → `done` \| `failed`。轮询与回调可并存。
+
+### 异步回调（出站）
+
+任务进入 `done` / `failed` 且提交时带了 `callback_url` 时，沙箱异步 `POST`：
+
+**请求头**
+
+| Header | 说明 |
+| --- | --- |
+| `Content-Type` | `application/json` |
+| `Idempotency-Key` | 等于 `task_id`（业务侧幂等键） |
+| `X-Sandbox-Task-Id` | 任务 ID |
+| `X-Access-Key` / `X-Timestamp` / `X-Nonce` / `X-Sign` | 与入站同风格的 HMAC 签名 |
+
+**Body**
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `task_id` | string | 任务 ID |
+| `state` | string | `done` 或 `failed` |
+| `error` | string | 可选 |
+| `result` | object | 可选，结构同运行结果 |
+
+业务侧返回 **2xx** 视为成功；否则按 `Callback.MaxRetries` / `RetryBackoffMs` 退避重试。默认拒私网；本地联调设 `Callback.AllowPrivateIP: true`。
 
 ### gRPC
 
@@ -142,26 +311,15 @@ grpcurl -plaintext -d '{"language":"python3","code":"print(\"hi\")"}' \
   localhost:8889 sandbox.Sandbox/Run
 ```
 
-## HTTP API 一览
-
-统一响应包络：`{ "code": 0, "message": "成功", "data": ... }`。业务失败时 HTTP 仍多为 200，看 `code`。
-
-| 方法 | 路径 | 鉴权 | 说明 |
-| --- | --- | --- | --- |
-| GET | `/api/v1/health` | 否 | 健康与池状态 |
-| POST | `/api/v1/run` | 开启 Auth 时需要 | 同步执行 |
-| POST | `/api/v1/tasks` | 开启 Auth 时需要 | 异步提交（可选 `callback_url`） |
-| GET | `/api/v1/tasks/:id` | 开启 Auth 时需要 | 查询任务 |
-
-gRPC 方法：`Run` / `Submit` / `GetTask` / `Health`（`Health` 跳过鉴权）。
+字段与上表一致（`callback_url` 仅 `Submit`；`GetTask` 返回 `created_at` / `updated_at`）。完整定义见 [`pb/sandbox.proto`](pb/sandbox.proto)。
 
 ## 签名鉴权（类微信）
 
-默认关闭：`Auth.Enabled: false`。开启后 `/run`、`/tasks` 必须带签；**不支持** `Authorization: Bearer`。
+默认关闭：`Auth.Enabled: false`。开启后 `/run`、`/tasks` 与对应 gRPC 必须带签；**不支持** `Authorization: Bearer`。`/health` 始终免鉴权。
 
 **Header（推荐）**，也可用 query / JSON body 同名字段（Header 优先）：
 
-| 字段 | Header | Body / query |
+| 含义 | Header | Body / query |
 | --- | --- | --- |
 | 应用 ID | `X-Access-Key` | `access_key` |
 | Unix 秒 | `X-Timestamp` | `timestamp` |
@@ -182,8 +340,6 @@ X-Sign = hex(hmac_sha256(secret, 待签串))   # 小写
 
 gRPC 使用同名 **metadata**（小写：`x-access-key` 等）；消息体不参与哈希（与空 body 一致）。
 
-密钥配置：
-
 ```yaml
 Auth:
   Enabled: true
@@ -199,19 +355,6 @@ Auth:
 export SANDBOX_ACCESS_KEYS='demo:change-me,app2:secret2'
 ```
 
-## 异步回调
-
-任务进入终态后，若提交时带了 `callback_url`，沙箱异步 `POST`：
-
-| 项 | 约定 |
-| --- | --- |
-| Header | `Content-Type: application/json` · `Idempotency-Key: <task_id>` · `X-Sandbox-Task-Id` · 出站 HMAC 四元组 |
-| Body | `{ "task_id", "state", "error", "result" }` |
-| 成功 | HTTP 2xx；否则按 `Callback.MaxRetries` / `RetryBackoffMs` 退避重试 |
-| SSRF | 仅 `http`/`https`；默认拒私网 / localhost（`Callback.AllowPrivateIP: true` 可放开联调） |
-
-回调签名密钥：`Callback.SignSecret`；空则回退到 AccessKeys 中的密钥。`Callback.AccessKeyId` 写入出站 `X-Access-Key`。
-
 ## 主要配置
 
 见 [`etc/sandbox.yaml`](etc/sandbox.yaml)。
@@ -220,7 +363,7 @@ export SANDBOX_ACCESS_KEYS='demo:change-me,app2:secret2'
 | --- | --- |
 | `Sandbox` | `PoolSize` / `MaxConcurrent` / `WorkDir` / `Seccomp` / `RequireCgroup` / `TaskTTLSeconds` / `DefaultLimits` |
 | `Auth` | `Enabled` / `SkewSeconds` / `AccessKeys` / `NonceMax` |
-| `Callback` | `TimeoutMs` / `MaxRetries` / `RetryBackoffMs` / `AllowPrivateIP` / `SignSecret` |
+| `Callback` | `TimeoutMs` / `MaxRetries` / `RetryBackoffMs` / `AllowPrivateIP` / `SignSecret` / `AccessKeyId` |
 | 全局 | `MaxBytes`（默认 16MB）· `Timeout` · `Prometheus` · `Http`/`Grpc` 开关 |
 
 启动时会 `Validate()`：`Auth.Enabled=true` 时至少一把 AccessKey，否则进程退出。
@@ -271,8 +414,6 @@ make test-e2e              # 真实 HTTP/gRPC + 多语言 + OJ/LLM + 鉴权回�
 | `memory_kb` | 峰值内存（v2 `memory.peak` / v1 `memory.max_usage_in_bytes` + 采样） |
 | `oom_killed` | 是否触发 cgroup OOM（用于准确判定 MLE） |
 
-多测时顶层 `status` 为汇总；各点明细在 `cases`。
-
 ## 代码生成
 
 ```bash
@@ -296,9 +437,8 @@ make gen-rpc   # 修改 pb/sandbox.proto 后（需 PATH 中有 protoc，可用 ~
 4. **回调收不到 / 报私网**  
    生产默认拒私网；本地 httptest 设 `Callback.AllowPrivateIP: true`。查看日志中的 `host=`（不含密钥）。
 
-## 相关
+## License
 
-- 配置：[`etc/sandbox.yaml`](etc/sandbox.yaml)
-- HTTP 契约：[`desc/`](desc/)
-- gRPC 契约：[`pb/sandbox.proto`](pb/sandbox.proto)
-- 基于 [go-zero](https://github.com/zeromicro/go-zero)
+[Apache License 2.0](LICENSE) · 版权声明见 [NOTICE](NOTICE)
+
+基于 [go-zero](https://github.com/zeromicro/go-zero)
