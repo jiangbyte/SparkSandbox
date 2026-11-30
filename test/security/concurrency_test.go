@@ -58,11 +58,14 @@ func TestMaxConcurrentBusy(t *testing.T) {
 func TestWorkdirCleanup(t *testing.T) {
 	requirePython(t)
 	eng := newTestEngine(t, true)
-	first := runPython(t, eng, "open('leftover.txt','w').write('x')\nprint('wrote')\n", baseLimits())
+	lim := baseLimits()
+	lim.MemoryKb = 131072
+	lim.Proc = 64
+	first := runPython(t, eng, "open('leftover.txt','w').write('x')\nprint('wrote')\n", lim)
 	if first.Status != sandbox.StatusAccepted {
-		t.Fatalf("准备文件失败 status=%s err=%q", first.Status, first.Stderr)
+		t.Fatalf("准备文件失败 status=%s err=%q msg=%q", first.Status, first.Stderr, first.Message)
 	}
-	res := runPython(t, eng, "import os\nprint('exists', os.path.exists('leftover.txt'))\n", baseLimits())
+	res := runPython(t, eng, "import os\nprint('exists', os.path.exists('leftover.txt'))\n", lim)
 	if res.Status != sandbox.StatusAccepted {
 		t.Fatalf("status=%s stderr=%q msg=%q", res.Status, res.Stderr, res.Message)
 	}

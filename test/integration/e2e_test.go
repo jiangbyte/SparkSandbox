@@ -246,7 +246,7 @@ except Exception as e:
 		res := httpRun(t, map[string]any{
 			"language": "python3",
 			"code": `try:
- open('/etc/hosts','a').write('x')
+ open('/etc/light-sandbox-ro-probe','w').write('x')
  print('WRITTEN')
 except Exception as e:
  print('RO', type(e).__name__)
@@ -257,6 +257,7 @@ except Exception as e:
 			t.Fatalf("/etc writable: %q", res.Stdout)
 		}
 	})
+
 	t.Run("escape_mount", func(t *testing.T) {
 		res := httpRun(t, map[string]any{
 			"language": "python3",

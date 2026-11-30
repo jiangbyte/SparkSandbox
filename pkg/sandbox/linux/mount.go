@@ -55,6 +55,13 @@ func setupMountNamespace(hostWorkDir, workMount string, roBinds []string) error 
 			_ = err
 		}
 	}
+	// 4b. Docker 常把 hosts/resolv/hostname 单独 bind，父目录 RO 盖不住
+	for _, p := range []string{"/etc/hosts", "/etc/hostname", "/etc/resolv.conf"} {
+		if _, err := os.Stat(p); err != nil {
+			continue
+		}
+		_ = remountReadOnly(p)
+	}
 
 	// 5. 先把将被屏蔽树下的工具链 stash 到作业挂载点（屏蔽后按原路径挂回）
 	type stashBind struct {

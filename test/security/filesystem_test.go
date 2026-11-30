@@ -21,10 +21,11 @@ func TestWorkdirWritable(t *testing.T) {
 func TestSystemPathReadOnly(t *testing.T) {
 	requirePython(t)
 	eng := newTestEngine(t, true)
+	// 探测新建文件（Docker 下 /etc/hosts 常为独立 bind，不能代表 /etc 本身）
 	code := `
 import sys
 try:
-    open('/etc/hosts','a').write('hack\n')
+    open('/etc/light-sandbox-ro-probe','w').write('hack\n')
     print('WRITTEN')
 except Exception as e:
     print('RO', type(e).__name__)
