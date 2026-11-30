@@ -103,6 +103,7 @@ type EngineConfig struct {
 	RunAsUID        int
 	RunAsGID        int
 	SelfPath        string // 可选：沙箱引导可执行文件，默认 os.Executable
+	CompileCache    CompileCacheConfig
 }
 
 // DefaultLimits 返回安全的默认限额。

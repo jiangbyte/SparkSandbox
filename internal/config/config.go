@@ -28,15 +28,24 @@ type Toggle struct {
 
 // SandboxConf 执行引擎配置。
 type SandboxConf struct {
-	PoolSize       int        `json:",default=4"`
-	MaxConcurrent  int        `json:",default=8"`
-	WorkDir        string     `json:",default=/var/tmp/light-sandbox"`
-	CgroupRoot     string     `json:",optional"`
-	Seccomp        bool       `json:",default=true"`
-	NetworkDefault bool       `json:",default=false"`
-	RequireCgroup  bool       `json:",default=true"`
-	TaskTTLSeconds int        `json:",default=600"`
-	DefaultLimits  LimitsConf `json:",optional"`
+	PoolSize       int               `json:",default=4"`
+	MaxConcurrent  int               `json:",default=8"`
+	WorkDir        string            `json:",default=/var/tmp/light-sandbox"`
+	CgroupRoot     string            `json:",optional"`
+	Seccomp        bool              `json:",default=true"`
+	NetworkDefault bool              `json:",default=false"`
+	RequireCgroup  bool              `json:",default=true"`
+	TaskTTLSeconds int               `json:",default=600"`
+	CompileCache   CompileCacheConf  `json:",optional"`
+	DefaultLimits  LimitsConf        `json:",optional"`
+}
+
+// CompileCacheConf 编译产物磁盘缓存。
+type CompileCacheConf struct {
+	Enabled    bool   `json:",default=true"`
+	TTLSeconds int    `json:",default=604800"` // 默认 7 天
+	MaxEntries int    `json:",default=1024"`
+	Dir        string `json:",optional"` // 空则 WorkDir/compile-cache
 }
 
 // LimitsConf 默认资源限额。
@@ -93,6 +102,9 @@ func (c *Config) Validate() error {
 	}
 	if c.MaxBytes < 0 {
 		return fmt.Errorf("MaxBytes 非法")
+	}
+	if c.Sandbox.CompileCache.TTLSeconds < 0 || c.Sandbox.CompileCache.MaxEntries < 0 {
+		return fmt.Errorf("CompileCache TTL/MaxEntries 非法")
 	}
 	return nil
 }

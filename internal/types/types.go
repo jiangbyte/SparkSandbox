@@ -48,6 +48,9 @@ type HealthResp struct {
 	MaxConcurrent int    `json:"max_concurrent"`
 	InFlight      int64  `json:"in_flight"`
 	Seccomp       bool   `json:"seccomp"`
+	CacheEnabled  bool   `json:"cache_enabled,optional"`
+	CacheHits     int64  `json:"cache_hits,optional"`
+	CacheMisses   int64  `json:"cache_misses,optional"`
 }
 
 type Limits struct {

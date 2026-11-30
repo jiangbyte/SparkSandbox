@@ -27,6 +27,7 @@ OJ 判题 · LLM 代码执行 · HTTP + gRPC 单二进制
 | 同步 / 异步 | `POST /run` 同步；`POST /tasks` 轮询，可选终态 `callback_url` 推送 |
 | 多语言 | python3 / C / C++ / Java / Go / Node；也支持自定义 `command` |
 | 多测点 | `test_cases` 编译一次、按点运行；`stop_on_fail` 可短路 |
+| 编译缓存 | 按语言/编译命令/源码哈希复用产物；默认 TTL 7 天，yaml 可配 |
 | 签名鉴权 | 类微信 HMAC（header / body / query）；密钥不出站；禁 Bearer |
 | 可观测 | Prometheus 指标；统一 JSON 包络；请求体上限 / 超时可配 |
 
@@ -209,6 +210,9 @@ HTTP JSON 字段名与下表一致；gRPC 为同义 snake_case（见 [`pb/sandbo
 | `max_concurrent` | int | 最大并发 |
 | `in_flight` | int64 | 当前进行中任务数 |
 | `seccomp` | bool | 是否启用 seccomp |
+| `cache_enabled` | bool | 编译缓存是否开启 |
+| `cache_hits` | int64 | 编译缓存命中次数 |
+| `cache_misses` | int64 | 编译缓存未命中次数 |
 
 ### `POST /api/v1/run`（同步）
 
@@ -363,7 +367,8 @@ export SANDBOX_ACCESS_KEYS='demo:change-me,app2:secret2'
 
 | 段 | 关键项 |
 | --- | --- |
-| `Sandbox` | `PoolSize` / `MaxConcurrent` / `WorkDir` / `Seccomp` / `RequireCgroup` / `TaskTTLSeconds` / `DefaultLimits` |
+| `Sandbox` | `PoolSize` / `MaxConcurrent` / `WorkDir` / `Seccomp` / `RequireCgroup` / `TaskTTLSeconds` / `CompileCache` / `DefaultLimits` |
+| `Sandbox.CompileCache` | `Enabled`（默认 true）/ `TTLSeconds`（默认 `604800`=7d）/ `MaxEntries`（默认 1024）/ `Dir`（空则 `WorkDir/compile-cache`） |
 | `Auth` | `Enabled` / `SkewSeconds` / `AccessKeys` / `NonceMax` |
 | `Callback` | `TimeoutMs` / `MaxRetries` / `RetryBackoffMs` / `AllowPrivateIP` / `SignSecret` / `AccessKeyId` |
 | 全局 | `MaxBytes`（默认 16MB）· `Timeout` · `Prometheus` · `Http`/`Grpc` 开关 |

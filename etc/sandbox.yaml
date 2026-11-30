@@ -31,6 +31,11 @@ Sandbox:
   NetworkDefault: false
   RequireCgroup: true
   TaskTTLSeconds: 600
+  CompileCache:
+    Enabled: true
+    TTLSeconds: 604800   # 7 天
+    MaxEntries: 1024
+    Dir: ""              # 空则使用 WorkDir/compile-cache
   DefaultLimits:
     CpuMs: 1000
     ClockMs: 3000

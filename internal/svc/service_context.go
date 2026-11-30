@@ -44,6 +44,10 @@ func NewServiceContext(c config.Config) *ServiceContext {
 		lim.FileSizeKb = c.Sandbox.DefaultLimits.FileSizeKb
 	}
 
+	cacheTTL := time.Duration(c.Sandbox.CompileCache.TTLSeconds) * time.Second
+	if cacheTTL <= 0 {
+		cacheTTL = 7 * 24 * time.Hour
+	}
 	eng, err := sandbox.NewEngine(sandbox.EngineConfig{
 		PoolSize:       c.Sandbox.PoolSize,
 		MaxConcurrent:  c.Sandbox.MaxConcurrent,
@@ -53,6 +57,12 @@ func NewServiceContext(c config.Config) *ServiceContext {
 		NetworkDefault: c.Sandbox.NetworkDefault,
 		RequireCgroup:  c.Sandbox.RequireCgroup,
 		DefaultLimits:  lim,
+		CompileCache: sandbox.CompileCacheConfig{
+			Enabled:    c.Sandbox.CompileCache.Enabled,
+			Dir:        c.Sandbox.CompileCache.Dir,
+			TTL:        cacheTTL,
+			MaxEntries: c.Sandbox.CompileCache.MaxEntries,
+		},
 	})
 	if err != nil {
 		panic(err)

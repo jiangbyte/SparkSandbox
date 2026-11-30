@@ -26,6 +26,9 @@ type HealthInfo struct {
 	MaxConcurrent int    `json:"max_concurrent"`
 	InFlight      int64  `json:"in_flight"`
 	Seccomp       bool   `json:"seccomp"`
+	CacheEnabled  bool   `json:"cache_enabled,omitempty"`
+	CacheHits     int64  `json:"cache_hits,omitempty"`
+	CacheMisses   int64  `json:"cache_misses,omitempty"`
 }
 
 // Engine 编排语言步骤与底层 Runner。
@@ -33,6 +36,7 @@ type Engine struct {
 	cfg      EngineConfig
 	runner   *linux.Runner
 	cgroup   *linux.CgroupManager
+	cache    *CompileCache
 	sem      chan struct{}
 	inFlight atomic.Int64
 }
@@ -65,10 +69,20 @@ func NewEngine(cfg EngineConfig) (*Engine, error) {
 		return nil, err
 	}
 
+	cacheCfg := cfg.CompileCache
+	if cacheCfg.Dir == "" {
+		cacheCfg.Dir = filepath.Join(cfg.WorkDir, "compile-cache")
+	}
+	cache, err := NewCompileCache(cacheCfg)
+	if err != nil {
+		return nil, fmt.Errorf("编译缓存: %w", err)
+	}
+
 	return &Engine{
 		cfg:    cfg,
 		runner: runner,
 		cgroup: cg,
+		cache:  cache,
 		sem:    make(chan struct{}, cfg.MaxConcurrent),
 	}, nil
 }
@@ -88,6 +102,10 @@ func (e *Engine) Health() HealthInfo {
 			ver = "hybrid"
 		}
 	}
+	hits, misses := int64(0), int64(0)
+	if e.cache != nil {
+		hits, misses = e.cache.Stats()
+	}
 	return HealthInfo{
 		OK:            true,
 		Cgroup:        cgOK,
@@ -97,6 +115,9 @@ func (e *Engine) Health() HealthInfo {
 		MaxConcurrent: e.cfg.MaxConcurrent,
 		InFlight:      e.inFlight.Load(),
 		Seccomp:       e.cfg.Seccomp,
+		CacheEnabled:  e.cache != nil && e.cache.Enabled(),
+		CacheHits:     hits,
+		CacheMisses:   misses,
 	}
 }
 
@@ -146,8 +167,17 @@ func (e *Engine) Run(ctx context.Context, req *RunRequest) (*RunResult, error) {
 	defer e.runner.CleanupWorkdir(workDir)
 
 	stepLim := toLinuxLimits(lim)
-	// 1. 编译步只跑一次（除最后一步外均为编译/准备）
-	for _, step := range steps[:len(steps)-1] {
+	buildSteps := steps[:len(steps)-1]
+	// 1. 有编译步时先查缓存；命中则跳过编译
+	cacheKey := ""
+	if len(buildSteps) > 0 && e.cache != nil && e.cache.Enabled() {
+		cacheKey = CompileCacheKey(req.Language, buildSteps, req.Files)
+		if e.cache.Get(cacheKey, workDir) {
+			buildSteps = nil
+		}
+	}
+	// 2. 未命中则执行编译，成功后写入缓存
+	for _, step := range buildSteps {
 		env := append(append([]string{}, req.Env...), step.Env...)
 		env = absolutizeWorkdirEnv(env, e.runner.WorkMount)
 		raw := e.runner.RunStep(ctx, workDir, step.Command, "", env, stepLim)
@@ -159,8 +189,13 @@ func (e *Engine) Run(ctx context.Context, req *RunRequest) (*RunResult, error) {
 			return &res, nil
 		}
 	}
+	if cacheKey != "" && len(buildSteps) > 0 {
+		if arts, err := CollectCompileArtifacts(req.Language, workDir); err == nil && len(arts) > 0 {
+			_ = e.cache.Put(cacheKey, req.Language, workDir, arts)
+		}
+	}
 
-	// 2. 运行步：按测试点多次执行，不再重新编译
+	// 3. 运行步：按测试点多次执行，不再重新编译
 	runStep := steps[len(steps)-1]
 	runEnv := append(append([]string{}, req.Env...), runStep.Env...)
 	runEnv = absolutizeWorkdirEnv(runEnv, e.runner.WorkMount)

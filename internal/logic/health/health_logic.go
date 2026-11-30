@@ -35,5 +35,8 @@ func (l *HealthLogic) Health(_ *types.HealthReq) (resp *types.HealthResp, err er
 		MaxConcurrent: h.MaxConcurrent,
 		InFlight:      h.InFlight,
 		Seccomp:       h.Seccomp,
+		CacheEnabled:  h.CacheEnabled,
+		CacheHits:     h.CacheHits,
+		CacheMisses:   h.CacheMisses,
 	}, nil
 }
