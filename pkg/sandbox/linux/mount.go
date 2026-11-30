@@ -108,13 +108,14 @@ func setupMountNamespace(hostWorkDir, workMount string, roBinds []string) error 
 		stashed = append(stashed, stashBind{Target: src, Stash: stash, Dir: false})
 	}
 
-	// 5. 独立 proc
+	// 5. 独立 proc（hidepid=2 隐藏他人进程；再掩码 init 的 root/cwd/fd 等逃逸口）
 	_ = unix.Unmount("/proc", unix.MNT_DETACH)
 	if err := unix.Mount("proc", "/proc", "proc", unix.MS_NOSUID|unix.MS_NOEXEC|unix.MS_NODEV, "hidepid=2"); err != nil {
 		if err := unix.Mount("proc", "/proc", "proc", unix.MS_NOSUID|unix.MS_NOEXEC|unix.MS_NODEV, ""); err != nil {
 			return fmt.Errorf("mount proc: %w", err)
 		}
 	}
+	maskProcEscapePaths(workMount)
 
 	// 6. 最小化 /dev
 	if err := setupMinimalDev(workMount); err != nil {
@@ -124,7 +125,7 @@ func setupMountNamespace(hostWorkDir, workMount string, roBinds []string) error 
 	// 7. /tmp 独立 tmpfs
 	if !isPathUnder(hostWorkDir, "/tmp") && !isPathUnder(workMount, "/tmp") {
 		_ = os.MkdirAll("/tmp", 0o1777)
-		_ = unix.Mount("tmpfs", "/tmp", "tmpfs", unix.MS_NOSUID|unix.MS_NODEV, "size=64m,mode=1777")
+		_ = unix.Mount("tmpfs", "/tmp", "tmpfs", unix.MS_NOSUID|unix.MS_NODEV, "size=256m,mode=1777")
 	}
 
 	// 8. 盖住工作根，隐藏兄弟 job-*
@@ -237,6 +238,67 @@ func maskSensitiveFiles(workMount string) error {
 	return nil
 }
 
+// maskProcEscapePaths 加固 /proc：root/cwd/exe 为魔术符号链接无法可靠遮盖（且 PID1=用户进程时
+// 遮盖 /proc/1/fd 会误伤自身）；此处遮盖可 bind 的信息泄露面，并依赖 hidepid + 敏感路径 tmpfs。
+func maskProcEscapePaths(workMount string) {
+	// 1. 准备空目录与空文件作为 bind 源
+	base := filepath.Join(workMount, ".procmask")
+	emptyDir := filepath.Join(base, "dir")
+	emptyFile := filepath.Join(base, "file")
+	_ = os.MkdirAll(emptyDir, 0o555)
+	if f, err := os.OpenFile(emptyFile, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o000); err == nil {
+		_ = f.Close()
+		_ = os.Chmod(emptyFile, 0o000)
+	}
+
+	// 2. 仅遮盖「非自身 pid」目录下的可挂载项（fork 出的子进程若可见，阻断 fd/ns 穿越）
+	//    引导阶段只有 PID 1，此处主要覆盖随后可能出现的其它 pid；自身用 /proc/self 不受影响。
+	for _, pid := range listOtherProcPIDs() {
+		prefix := "/proc/" + pid
+		for _, suf := range []string{"/map_files", "/fd", "/fdinfo", "/net", "/ns", "/attr"} {
+			p := prefix + suf
+			if _, err := os.Lstat(p); err != nil {
+				continue
+			}
+			if err := unix.Mount(emptyDir, p, "", unix.MS_BIND, ""); err != nil {
+				continue
+			}
+			_ = unix.Mount(p, p, "", unix.MS_BIND|unix.MS_REMOUNT|unix.MS_RDONLY|unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC, "")
+		}
+		for _, suf := range []string{"/mem", "/environ", "/cmdline", "/maps", "/smaps", "/mountinfo", "/mounts"} {
+			p := prefix + suf
+			if _, err := os.Lstat(p); err != nil {
+				continue
+			}
+			if err := unix.Mount(emptyFile, p, "", unix.MS_BIND, ""); err != nil {
+				continue
+			}
+			_ = unix.Mount(p, p, "", unix.MS_BIND|unix.MS_REMOUNT|unix.MS_RDONLY|unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC, "")
+		}
+	}
+}
+
+// listOtherProcPIDs 列出 /proc 下非自身的数字 pid（hidepid=2 时通常为空）。
+func listOtherProcPIDs() []string {
+	self := strconv.Itoa(os.Getpid())
+	ents, err := os.ReadDir("/proc")
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, e := range ents {
+		name := e.Name()
+		if name == self {
+			continue
+		}
+		if _, err := strconv.Atoi(name); err != nil {
+			continue
+		}
+		out = append(out, name)
+	}
+	return out
+}
+
 // sensitiveMaskPaths 返回应被 tmpfs 盖住的敏感/逃逸路径（完整列表，不按本机布局删减）。
 func sensitiveMaskPaths() []string {
 	return []string{
@@ -245,6 +307,8 @@ func sensitiveMaskPaths() []string {
 		"/proc/sys", "/proc/sysrq-trigger", "/proc/irq", "/proc/bus",
 		"/proc/acpi", "/proc/scsi", "/proc/kcore", "/proc/kallsyms",
 		"/proc/asound", "/proc/firewire", "/proc/fs", "/proc/dynamic_debug",
+		"/proc/kmsg", "/proc/config.gz", "/proc/timer_list", "/proc/sched_debug",
+		"/proc/keys", "/proc/key-users",
 		"/run", "/run/user", "/run/systemd", "/var/run",
 		"/media", "/mnt", "/srv", "/snap",
 		"/var/lib/docker", "/var/lib/containers", "/var/lib/kubelet",

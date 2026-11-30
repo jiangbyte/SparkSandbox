@@ -394,16 +394,41 @@ export SANDBOX_ACCESS_KEYS='demo:change-me,app2:secret2'
 
 ## Docker
 
-镜像基于 `golang:latest`，内置 gcc/g++ 与 Go 工具链（仅 C / C++ / Go）：
+镜像内置 gcc / g++ / Go（仅 C / C++ / Go）。运行必须加 `--privileged --cgroupns=host`，否则 cgroup 不可用。
+
+### 拉取使用
 
 ```bash
-docker build -t light-sandbox:local .
+IMG=registry.cn-beijing.aliyuncs.com/jiangbytecr/light-sandbox:latest
+
+docker pull "$IMG"
+docker run --rm --privileged --cgroupns=host \
+  -p 8888:8888 -p 8889:8889 \
+  "$IMG"
+```
+
+| 端口 | 用途 |
+| --- | --- |
+| `8888` | HTTP `/api/v1/*` |
+| `8889` | gRPC `sandbox.Sandbox` |
+
+```bash
+curl -s localhost:8888/api/v1/health
+```
+
+也可按版本拉取：`v0.2.1` · `v0.2.0` 等。
+
+### 自行构建
+
+```bash
+# 生产镜像（关闭 OCI attestation，兼容部分私有仓库）
+docker build --provenance=false --sbom=false -t light-sandbox:local .
 docker run --rm --privileged --cgroupns=host \
   -p 8888:8888 -p 8889:8889 \
   light-sandbox:local
 ```
 
-在特权容器内跑完整安全 + e2e：
+跑安全 + e2e 测试镜像：
 
 ```bash
 docker build -f deploy/docker/Dockerfile.test -t light-sandbox:test .
@@ -422,7 +447,7 @@ make test-security-verbose
 make test-e2e              # 真实 HTTP/gRPC + 多语言 + OJ/LLM + 鉴权回调
 ```
 
-安全回归覆盖：CPU/墙钟超时、内存与输出限制、进程数、禁网、文件系统只读、挂载/mknod 逃逸、seccomp（ptrace/unshare）、并发闸门与 workdir 清理。
+安全回归覆盖：CPU/墙钟超时、内存与输出限制、进程数、禁网、文件系统只读、挂载/mknod 逃逸、seccomp（ptrace/unshare/setns/clone 命名空间标志、clone3→ENOSYS）、`/proc` 敏感路径与 `/proc/1/root` 同视图约束、并发闸门与 workdir 清理。
 
 GitHub Actions（[`.github/workflows/ci.yml`](.github/workflows/ci.yml)）：
 
@@ -435,7 +460,8 @@ GitHub Actions（[`.github/workflows/ci.yml`](.github/workflows/ci.yml)）：
 
 - 默认禁网、seccomp 开启、cgroup 必需
 - `PR_SET_NO_NEW_PRIVS` + 清空 capability；危险 syscall（ptrace / mount / bpf / io_uring / …）KILL
-- 系统目录只读、敏感路径 tmpfs 屏蔽、独立 proc（尽量 hidepid=2）、最小化 `/dev`
+- 系统目录只读、敏感路径 tmpfs 屏蔽、独立 proc（尽量 hidepid=2）、`/proc` 信息面遮盖、最小化 `/dev`
+- seccomp：禁止 unshare/setns/mount/ptrace/mknod 等；`clone` 带 `CLONE_NEW*` 直接 KILL；`clone3` 返回 `ENOSYS` 以兼容运行时回退
 - 工作目录可写（默认 `/var/tmp/light-sandbox`）；日志不打印完整用户代码
 
 ## 资源计量

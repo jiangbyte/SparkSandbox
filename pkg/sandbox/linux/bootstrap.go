@@ -62,12 +62,21 @@ func runBootstrap(cfg BootstrapConfig) error {
 	if err := hardenPrivileges(); err != nil {
 		return fmt.Errorf("priv: %w", err)
 	}
+	// 临时目录落到可写作业挂载点：/tmp 为小容量 tmpfs，不够 Go 等工具链编译
+	tmpBase := cfg.WorkMount
+	if tmpBase == "" {
+		tmpBase = "/tmp"
+	}
+	_ = os.MkdirAll(tmpBase+"/.tmp", 0o755)
+	_ = os.MkdirAll(tmpBase+"/.gocache", 0o755)
 	env := []string{
 		"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-		"HOME=/tmp",
+		"HOME=" + tmpBase,
 		"LANG=C.UTF-8",
 		"PYTHONDONTWRITEBYTECODE=1",
-		"TMPDIR=/tmp",
+		"TMPDIR=" + tmpBase + "/.tmp",
+		"GOTMPDIR=" + tmpBase + "/.tmp",
+		"GOCACHE=" + tmpBase + "/.gocache",
 	}
 	env = append(env, cfg.Env...)
 	// 3. rlimit（不含 AS）
