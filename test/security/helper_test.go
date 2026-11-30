@@ -65,18 +65,6 @@ func runPython(t *testing.T, eng *sandbox.Engine, code string, lim sandbox.Limit
 	return res
 }
 
-func runCommand(t *testing.T, eng *sandbox.Engine, cmd []string, lim sandbox.Limits) *sandbox.RunResult {
-	t.Helper()
-	res, err := eng.Run(t.Context(), &sandbox.RunRequest{
-		Command: cmd,
-		Limits:  lim,
-	})
-	if err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	return res
-}
-
 func baseLimits() sandbox.Limits {
 	return sandbox.Limits{
 		CPUMs: 1000, ClockMs: 3000, MemoryKb: 65536,

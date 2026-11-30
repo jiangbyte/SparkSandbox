@@ -1,7 +1,9 @@
 # 测试镜像：含源码与工具链，用于 privileged 下跑 security/e2e/OJ/LLM
+ARG GOPROXY=https://proxy.golang.org,direct
 FROM golang:latest
+ARG GOPROXY
 ENV DEBIAN_FRONTEND=noninteractive \
-    GOPROXY=https://goproxy.cn,direct \
+    GOPROXY=${GOPROXY} \
     LIGHT_SANDBOX_BIN=/src/bin/light-sandbox
 RUN apt-get update && apt-get install -y --no-install-recommends \
         gcc g++ python3 openjdk-21-jdk-headless ca-certificates \

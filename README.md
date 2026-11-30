@@ -394,9 +394,17 @@ make test                  # 普通单测（auth / callback / 引擎等）
 make test-security         # 安全回归（需可写 cgroup）
 make test-security-verbose
 make test-e2e              # 真实 HTTP/gRPC + 多语言 + OJ/LLM + 鉴权回调
+make docker-test           # privileged 容器内跑 security + e2e
 ```
 
 安全回归覆盖：CPU/墙钟超时、内存与输出限制、进程数、禁网、文件系统只读、挂载/mknod 逃逸、seccomp（ptrace/unshare）、并发闸门与 workdir 清理。
+
+GitHub Actions（[`.github/workflows/ci.yml`](.github/workflows/ci.yml)）：
+
+| Job | 内容 |
+| --- | --- |
+| `Lint & Unit` | `go vet` · 单测 · build · `govulncheck` · `golangci-lint` |
+| `Security & E2E` | privileged 容器跑 `test/security` + `test/integration`（含全接口与鉴权回调） |
 
 ## 安全默认值
 

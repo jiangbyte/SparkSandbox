@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GOPROXY: https://proxy.golang.org,direct
+
+jobs:
+  check:
+    name: Lint & Unit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Unit tests
+        run: go test ./common/... ./pkg/... ./internal/... -count=1
+
+      - name: Build
+        run: mkdir -p bin && go build -o bin/light-sandbox .
+
+      - name: govulncheck
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          govulncheck ./...
+
+      - name: golangci-lint
+        uses: golangci/golangci-lint-action@v7
+        with:
+          version: v2.15.0
+          install-mode: goinstall
+          args: --timeout=5m
+
+  sandbox:
+    name: Security & E2E
+    needs: check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build test image
+        run: |
+          docker build \
+            --build-arg GOPROXY="${GOPROXY}" \
+            -f deploy/docker/Dockerfile.test \
+            -t light-sandbox:test .
+
+      - name: Run security + integration (privileged)
+        run: |
+          docker run --rm --privileged --cgroupns=host \
+            -e GOPROXY="${GOPROXY}" \
+            -e LIGHT_SANDBOX_BIN=/src/bin/light-sandbox \
+            light-sandbox:test \
+            go test ./test/security/ ./test/integration/ -count=1 -timeout 400s -v

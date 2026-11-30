@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
-	"sync"
 	"sync/atomic"
 
 	"github.com/jiangbyte/light-sandbox/pkg/sandbox/linux"
@@ -36,7 +35,6 @@ type Engine struct {
 	cgroup   *linux.CgroupManager
 	sem      chan struct{}
 	inFlight atomic.Int64
-	mu       sync.Mutex
 }
 
 // NewEngine 初始化 cgroup（v1/v2）、runner 与并发闸门。

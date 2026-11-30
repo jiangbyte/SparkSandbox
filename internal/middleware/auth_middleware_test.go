@@ -41,14 +41,9 @@ func TestAuthMiddlewareBearerRejected(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer xxx")
 	rr := httptest.NewRecorder()
 	h(rr, req)
-	if rr.Code != http.StatusOK { // go-zero httpx 仍写 200 + envelope code
-		// 检查 envelope
-	}
-	if !strings.Contains(rr.Body.String(), "Bearer") && !strings.Contains(rr.Body.String(), "401") {
-		// envelope: code 401
-		if !strings.Contains(rr.Body.String(), `"code":401`) {
-			t.Fatalf("body=%s", rr.Body.String())
-		}
+	// go-zero httpx 仍写 HTTP 200，业务码在 envelope.code
+	if !strings.Contains(rr.Body.String(), `"code":401`) {
+		t.Fatalf("want code 401, body=%s", rr.Body.String())
 	}
 }
 

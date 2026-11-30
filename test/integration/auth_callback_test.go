@@ -80,8 +80,8 @@ func TestAuthAndCallbackE2E(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	go cb.Serve(ln)
-	defer cb.Close()
+	go func() { _ = cb.Serve(ln) }()
+	defer func() { _ = cb.Close() }()
 	callbackURL := "http://" + ln.Addr().String() + "/cb"
 
 	cfg := fmt.Sprintf(`
@@ -285,7 +285,7 @@ Log:
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	cli := pb.NewSandboxClient(conn)
 	nonce := "nonce-e2e-grpc-0001"
 	ts, sign = signReq("demo", "change-me", nil, nonce)

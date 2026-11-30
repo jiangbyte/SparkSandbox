@@ -1,0 +1,46 @@
+# golangci-lint v2：与 light-gozero 对齐的最小规则集
+version: "2"
+
+run:
+  timeout: 5m
+  tests: true
+
+linters:
+  default: none
+  enable:
+    - errcheck
+    - govet
+    - staticcheck
+    - unused
+    - ineffassign
+  settings:
+    staticcheck:
+      checks:
+        - "SA*"
+        - "-SA5008"
+        - "-SA1019"
+    errcheck:
+      exclude-functions:
+        - (*net.TCPListener).Close
+        - (*net.Listener).Close
+        - (net.Listener).Close
+        - (*http.Server).Close
+        - (*http.Server).Shutdown
+        - (*http.Server).Serve
+        - (*http.Server).ListenAndServe
+        - (io.Closer).Close
+        - (*os.File).Close
+        - (*grpc.ClientConn).Close
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
+  exclude-rules:
+    - path: '(.+)_test\.go'
+      linters:
+        - errcheck
+        - unused
+    - path: 'test/'
+      linters:
+        - errcheck
+        - unused

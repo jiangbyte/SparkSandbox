@@ -36,7 +36,7 @@ docker-build: ## 用 golang:latest 构建运行镜像
 	docker build -t light-sandbox:local $(ROOT)
 
 docker-test: ## privileged 容器内跑 security + e2e/OJ/LLM（golang:latest 工具链）
-	docker build -f $(ROOT)/deploy/docker/Dockerfile.test -t light-sandbox:test $(ROOT)
+	docker build --build-arg GOPROXY=$(GOPROXY) -f $(ROOT)/deploy/docker/Dockerfile.test -t light-sandbox:test $(ROOT)
 	docker run --rm --privileged --cgroupns=host \
 		-e GOPROXY=$(GOPROXY) \
 		-e LIGHT_SANDBOX_BIN=/src/bin/light-sandbox \

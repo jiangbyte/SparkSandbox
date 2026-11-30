@@ -3,7 +3,6 @@
 package linux
 
 import (
-	"io"
 	"sync"
 )
 
@@ -53,9 +52,4 @@ func (w *limitedWriter) Exceeded() bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.exceeded
-}
-
-// copyLimited 把 r 拷到 limitedWriter，忽略 EOF。
-func copyLimited(w *limitedWriter, r io.Reader) {
-	_, _ = io.Copy(w, r)
 }
