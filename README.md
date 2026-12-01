@@ -426,7 +426,7 @@ docker run --rm --privileged --cgroupns=host \
 curl -s localhost:8888/api/v1/health
 ```
 
-也可按版本拉取：`v0.2.1` · `v0.2.0` 等。
+也可按版本拉取：`v0.2.2` · `v0.2.1` · `v0.2.0` 等。
 
 ### 自行构建
 
