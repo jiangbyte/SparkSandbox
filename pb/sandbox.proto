@@ -30,7 +30,7 @@ message TestCase {
   string stdin = 2;
 }
 
-message CaseResult {
+message ExecResult {
   string id = 1;
   string status = 2;
   int32 exit_code = 3;
@@ -42,6 +42,23 @@ message CaseResult {
   string stderr = 9;
   string message = 10;
   bool oom_killed = 11;
+}
+
+message StepResult {
+  int32 index = 1;
+  string name = 2;
+  bool cached = 3;
+  string status = 4;
+  int32 exit_code = 5;
+  int32 signal = 6;
+  int64 time_ms = 7;
+  int64 wall_time_ms = 8;
+  int64 memory_kb = 9;
+  string stdout = 10;
+  string stderr = 11;
+  string message = 12;
+  bool oom_killed = 13;
+  repeated ExecResult cases = 14;
 }
 
 message RunRequest {
@@ -58,16 +75,8 @@ message RunRequest {
 
 message RunResponse {
   string status = 1;
-  int32 exit_code = 2;
-  int32 signal = 3;
-  int64 time_ms = 4;
-  int64 memory_kb = 5;
-  string stdout = 6;
-  string stderr = 7;
-  string message = 8;
-  int64 wall_time_ms = 9;
-  bool oom_killed = 10;
-  repeated CaseResult cases = 11;
+  string message = 2;
+  repeated StepResult steps = 3;
 }
 
 message SubmitRequest {
@@ -105,11 +114,12 @@ message HealthRequest {}
 message HealthResponse {
   bool ok = 1;
   bool cgroup = 2;
-  string cgroup_root = 3;
-  int32 pool_size = 4;
-  int32 max_concurrent = 5;
-  int64 in_flight = 6;
-  bool seccomp = 7;
+  string cgroup_version = 3;
+  string cgroup_root = 4;
+  int32 pool_size = 5;
+  int32 max_concurrent = 6;
+  int64 in_flight = 7;
+  bool seccomp = 8;
 }
 
 service Sandbox {

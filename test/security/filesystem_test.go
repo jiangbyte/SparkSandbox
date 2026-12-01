@@ -13,8 +13,8 @@ func TestWorkdirWritable(t *testing.T) {
 	requirePython(t)
 	eng := newTestEngine(t, true)
 	res := runPython(t, eng, "open('a.txt','w').write('x')\nprint(open('a.txt').read())\n", baseLimits())
-	if res.Status != sandbox.StatusAccepted || !strings.Contains(res.Stdout, "x") {
-		t.Fatalf("workdir 应可写: status=%s out=%q err=%q", res.Status, res.Stdout, res.Stderr)
+	if res.Status != sandbox.StatusAccepted || !strings.Contains(lastStdout(res), "x") {
+		t.Fatalf("workdir 应可写: status=%s out=%q err=%q", res.Status, lastStdout(res), lastStderr(res))
 	}
 }
 
@@ -31,8 +31,8 @@ except Exception as e:
     print('RO', type(e).__name__)
 `
 	res := runPython(t, eng, code, baseLimits())
-	if strings.Contains(res.Stdout, "WRITTEN") {
-		t.Fatalf("/etc 不应可写: %q", res.Stdout)
+	if strings.Contains(lastStdout(res), "WRITTEN") {
+		t.Fatalf("/etc 不应可写: %q", lastStdout(res))
 	}
 }
 
@@ -50,8 +50,8 @@ for p in paths:
         print('DENY', p, type(e).__name__)
 `
 	res := runPython(t, eng, code, baseLimits())
-	if strings.Contains(res.Stdout, "READ /etc/shadow") {
-		t.Fatalf("不应读到 /etc/shadow: %q", res.Stdout)
+	if strings.Contains(lastStdout(res), "READ /etc/shadow") {
+		t.Fatalf("不应读到 /etc/shadow: %q", lastStdout(res))
 	}
 }
 
@@ -68,11 +68,11 @@ except Exception as e:
 `
 	res := runPython(t, eng, code, baseLimits())
 	if res.Status != sandbox.StatusAccepted {
-		t.Fatalf("status=%s err=%q", res.Status, res.Stderr)
+		t.Fatalf("status=%s err=%q", res.Status, lastStderr(res))
 	}
 	// 新 PID ns 下可见进程应很少
-	if strings.Contains(res.Stdout, "count") {
+	if strings.Contains(lastStdout(res), "count") {
 		// 粗略：不应看到成百上千宿主机进程
-		t.Logf("proc listing: %s", res.Stdout)
+		t.Logf("proc listing: %s", lastStdout(res))
 	}
 }

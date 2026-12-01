@@ -17,8 +17,8 @@ func TestOJCommonScenarios(t *testing.T) {
 		body := pyHTTP("a,b=map(int,input().split())\nprint(a+b)\n", limitsOK())
 		body["stdin"] = "3 5\n"
 		res := httpRun(t, body)
-		if res.Status != "Accepted" || !strings.Contains(res.Stdout, "8") {
-			t.Fatalf("status=%s out=%q err=%q", res.Status, res.Stdout, res.Stderr)
+		if res.Status != "Accepted" || !strings.Contains(lastStdout(res), "8") {
+			t.Fatalf("status=%s out=%q err=%q", res.Status, lastStdout(res), lastStderr(res))
 		}
 	})
 
@@ -29,8 +29,8 @@ func TestOJCommonScenarios(t *testing.T) {
 			{"path": "add.h", "content": "static inline int add(int a,int b){return a+b;}\n"},
 		}
 		res := httpRun(t, body)
-		if res.Status != "Accepted" || !strings.Contains(res.Stdout, "5") {
-			t.Fatalf("status=%s out=%q err=%q msg=%q", res.Status, res.Stdout, res.Stderr, res.Message)
+		if res.Status != "Accepted" || !strings.Contains(lastStdout(res), "5") {
+			t.Fatalf("status=%s out=%q err=%q msg=%q", res.Status, lastStdout(res), lastStderr(res), res.Message)
 		}
 	})
 
@@ -49,8 +49,8 @@ func TestOJCommonScenarios(t *testing.T) {
 		if res.Status != "Accepted" {
 			t.Fatalf("沙箱只负责运行，对错由评测端判: %s", res.Status)
 		}
-		if strings.TrimSpace(res.Stdout) != "41" {
-			t.Fatalf("stdout=%q", res.Stdout)
+		if strings.TrimSpace(lastStdout(res)) != "41" {
+			t.Fatalf("stdout=%q", lastStdout(res))
 		}
 	})
 
@@ -64,7 +64,7 @@ func TestOJCommonScenarios(t *testing.T) {
 	t.Run("mle", func(t *testing.T) {
 		res := httpRun(t, pyHTTP("a=[]\nwhile True:\n a.append(bytearray(256*1024))\n", map[string]any{"cpu_ms": 2000, "clock_ms": 4000, "memory_kb": 8192, "output_kb": 256, "proc": 16}))
 		if res.Status != "MemoryLimitExceeded" {
-			t.Fatalf("got %s mem=%d oom=%v", res.Status, res.MemoryKb, res.OomKilled)
+			t.Fatalf("got %s mem=%d oom=%v", res.Status, lastMemKb(res), lastOOM(res))
 		}
 	})
 
@@ -89,10 +89,10 @@ print(fib(10))
 print(sum(range(100)))
 `, limitsOK()))
 		if res.Status != "Accepted" {
-			t.Fatalf("status=%s err=%q", res.Status, res.Stderr)
+			t.Fatalf("status=%s err=%q", res.Status, lastStderr(res))
 		}
-		if !strings.Contains(res.Stdout, "55") || !strings.Contains(res.Stdout, "4950") {
-			t.Fatalf("stdout=%q", res.Stdout)
+		if !strings.Contains(lastStdout(res), "55") || !strings.Contains(lastStdout(res), "4950") {
+			t.Fatalf("stdout=%q", lastStdout(res))
 		}
 	})
 
@@ -103,8 +103,8 @@ print(sum(range(100)))
 			{"path": "main.py", "content": "print(open('data.txt').read().strip().upper())\n"},
 		}
 		res := httpRun(t, body)
-		if res.Status != "Accepted" || !strings.Contains(res.Stdout, "HELLO LLM") {
-			t.Fatalf("status=%s out=%q err=%q", res.Status, res.Stdout, res.Stderr)
+		if res.Status != "Accepted" || !strings.Contains(lastStdout(res), "HELLO LLM") {
+			t.Fatalf("status=%s out=%q err=%q", res.Status, lastStdout(res), lastStderr(res))
 		}
 	})
 
@@ -118,17 +118,17 @@ except Exception as e:
     print('NET_DENY', type(e).__name__)
 `, limitsOK()))
 		if res.Status != "Accepted" {
-			t.Fatalf("status=%s err=%q", res.Status, res.Stderr)
+			t.Fatalf("status=%s err=%q", res.Status, lastStderr(res))
 		}
-		if strings.Contains(res.Stdout, "NET_OK") {
-			t.Fatalf("默认应禁网: %q", res.Stdout)
+		if strings.Contains(lastStdout(res), "NET_OK") {
+			t.Fatalf("默认应禁网: %q", lastStdout(res))
 		}
 	})
 
 	t.Run("go_snippet", func(t *testing.T) {
 		res := httpRun(t, goHTTP("package main\nimport \"fmt\"\nfunc main(){fmt.Println(\"llm-go\")}\n", limitsGo()))
-		if res.Status != "Accepted" || !strings.Contains(res.Stdout, "llm-go") {
-			t.Fatalf("status=%s out=%q err=%q msg=%q cpu=%d wall=%d", res.Status, res.Stdout, res.Stderr, res.Message, res.TimeMs, res.WallTimeMs)
+		if res.Status != "Accepted" || !strings.Contains(lastStdout(res), "llm-go") {
+			t.Fatalf("status=%s out=%q err=%q msg=%q cpu=%d wall=%d", res.Status, lastStdout(res), lastStderr(res), res.Message, lastTimeMs(res), lastWallMs(res))
 		}
 	})
 
@@ -149,7 +149,7 @@ except Exception as e:
 				t.Fatal(err)
 			}
 			if got.State == "done" {
-				if got.Result == nil || !strings.Contains(got.Result.Stdout, "async-llm") {
+				if got.Result == nil || !strings.Contains(pbStdout(got.Result), "async-llm") {
 					t.Fatalf("async: %+v", got)
 				}
 				return

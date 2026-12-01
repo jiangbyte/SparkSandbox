@@ -306,8 +306,8 @@ Log:
 	if err != nil {
 		t.Fatalf("grpc signed run: %v", err)
 	}
-	if run.ExitCode != 0 {
-		t.Fatalf("grpc exit=%d msg=%s", run.ExitCode, run.Message)
+	if pbExitCode(run) != 0 {
+		t.Fatalf("grpc exit=%d msg=%s", pbExitCode(run), run.Message)
 	}
 }
 

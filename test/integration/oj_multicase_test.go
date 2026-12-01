@@ -24,13 +24,13 @@ int main(){ long long a,b; if(cin>>a>>b) cout<<a+b<<endl; }
 		}
 		res := httpRun(t, body)
 		if res.Status != "Accepted" {
-			t.Fatalf("status=%s msg=%q err=%q", res.Status, res.Message, res.Stderr)
+			t.Fatalf("status=%s msg=%q err=%q", res.Status, res.Message, lastStderr(res))
 		}
-		if len(res.Cases) != 3 {
-			t.Fatalf("cases=%d want 3: %+v", len(res.Cases), res.Cases)
+		if len(lastCases(res)) != 3 {
+			t.Fatalf("cases=%d want 3: %+v", len(lastCases(res)), lastCases(res))
 		}
 		want := []string{"3", "30", "101"}
-		for i, c := range res.Cases {
+		for i, c := range lastCases(res) {
 			if c.Status != "Accepted" {
 				t.Fatalf("case %s status=%s err=%q", c.Id, c.Status, c.Stderr)
 			}
@@ -39,10 +39,10 @@ int main(){ long long a,b; if(cin>>a>>b) cout<<a+b<<endl; }
 			}
 		}
 		// 一条龙墙钟应接近「1 次编译 + 3 次运行」，远小于 3 次完整编译
-		if res.WallTimeMs > 5000 {
-			t.Fatalf("疑似每测重编译 wall=%dms", res.WallTimeMs)
+		if lastWallMs(res) > 5000 {
+			t.Fatalf("疑似每测重编译 wall=%dms", lastWallMs(res))
 		}
-		t.Logf("cpp multicase ok wall=%dms cpu_peak=%d mem_peak=%d msg=%q", res.WallTimeMs, res.TimeMs, res.MemoryKb, res.Message)
+		t.Logf("cpp multicase ok wall=%dms cpu_peak=%d mem_peak=%d msg=%q", lastWallMs(res), lastTimeMs(res), lastMemKb(res), res.Message)
 	})
 
 	t.Run("http_c_eight_cases_fast", func(t *testing.T) {
@@ -58,19 +58,19 @@ int main(){int a,b; if(scanf("%d%d",&a,&b)==2) printf("%d\n",a+b); return 0;}
 `, limitsOK())
 		body["test_cases"] = cases
 		res := httpRun(t, body)
-		if res.Status != "Accepted" || len(res.Cases) != 8 {
-			t.Fatalf("status=%s cases=%d msg=%q", res.Status, len(res.Cases), res.Message)
+		if res.Status != "Accepted" || len(lastCases(res)) != 8 {
+			t.Fatalf("status=%s cases=%d msg=%q", res.Status, len(lastCases(res)), res.Message)
 		}
-		for _, c := range res.Cases {
+		for _, c := range lastCases(res) {
 			if strings.TrimSpace(c.Stdout) != "7" {
 				t.Fatalf("case %s out=%q", c.Id, c.Stdout)
 			}
 		}
 		// 8 次若每次重编译，通常会明显更慢；阈值应稳在数秒内
-		if res.WallTimeMs > 8000 {
-			t.Fatalf("8 测墙钟过高 wall=%dms，可能重复编译", res.WallTimeMs)
+		if lastWallMs(res) > 8000 {
+			t.Fatalf("8 测墙钟过高 wall=%dms，可能重复编译", lastWallMs(res))
 		}
-		t.Logf("c x8 wall=%dms", res.WallTimeMs)
+		t.Logf("c x8 wall=%dms", lastWallMs(res))
 	})
 
 	t.Run("http_stop_on_fail", func(t *testing.T) {
@@ -85,11 +85,11 @@ int main(){int a,b; if(scanf("%d%d",&a,&b)==2) printf("%d\n",a+b); return 0;}
 		if res.Status == "Accepted" {
 			t.Fatal("应在失败点停止")
 		}
-		if len(res.Cases) != 2 {
-			t.Fatalf("stop_on_fail 应只跑到失败点, cases=%d", len(res.Cases))
+		if len(lastCases(res)) != 2 {
+			t.Fatalf("stop_on_fail 应只跑到失败点, cases=%d", len(lastCases(res)))
 		}
-		if res.Cases[0].Status != "Accepted" || res.Cases[1].Status != "NonZeroExit" {
-			t.Fatalf("cases=%+v", res.Cases)
+		if lastCases(res)[0].Status != "Accepted" || lastCases(res)[1].Status != "NonZeroExit" {
+			t.Fatalf("cases=%+v", lastCases(res))
 		}
 	})
 
@@ -111,11 +111,12 @@ public class Main {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if res.Status != "Accepted" || len(res.Cases) != 2 {
-			t.Fatalf("status=%s cases=%d msg=%q err=%q", res.Status, len(res.Cases), res.Message, res.Stderr)
+		cases := pbCases(res)
+		if res.Status != "Accepted" || len(cases) != 2 {
+			t.Fatalf("status=%s cases=%d msg=%q err=%q", res.Status, len(cases), res.Message, pbStderr(res))
 		}
-		if strings.TrimSpace(res.Cases[0].Stdout) != "2" || strings.TrimSpace(res.Cases[1].Stdout) != "5" {
-			t.Fatalf("cases out=%q / %q", res.Cases[0].Stdout, res.Cases[1].Stdout)
+		if strings.TrimSpace(cases[0].Stdout) != "2" || strings.TrimSpace(cases[1].Stdout) != "5" {
+			t.Fatalf("cases out=%q / %q", cases[0].Stdout, cases[1].Stdout)
 		}
 	})
 
@@ -138,14 +139,15 @@ int main(){ long long a,b; if(!(cin>>a>>b)) return 2; if(a<0) return 1; cout<<a+
 		if res.Status == "Accepted" {
 			t.Fatal("第 2 点应失败")
 		}
-		if len(res.Cases) != 2 {
-			t.Fatalf("stop_on_fail cases=%d want 2", len(res.Cases))
+		cases := pbCases(res)
+		if len(cases) != 2 {
+			t.Fatalf("stop_on_fail cases=%d want 2", len(cases))
 		}
-		if strings.TrimSpace(res.Cases[0].Stdout) != "9" || res.Cases[0].Status != "Accepted" {
-			t.Fatalf("case1=%+v", res.Cases[0])
+		if strings.TrimSpace(cases[0].Stdout) != "9" || cases[0].Status != "Accepted" {
+			t.Fatalf("case1=%+v", cases[0])
 		}
-		if res.Cases[1].Status != "NonZeroExit" {
-			t.Fatalf("case2 status=%s", res.Cases[1].Status)
+		if cases[1].Status != "NonZeroExit" {
+			t.Fatalf("case2 status=%s", cases[1].Status)
 		}
 	})
 }

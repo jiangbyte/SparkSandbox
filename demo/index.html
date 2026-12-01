@@ -220,11 +220,6 @@
       height: 100%;
     }
 
-    #stdin {
-      min-height: 72px;
-      max-height: 160px;
-    }
-
     .limits {
       display: grid;
       grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -291,6 +286,149 @@
     .meta strong {
       color: var(--text);
       font-weight: 600;
+    }
+
+    #stepsBox {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      min-width: 0;
+    }
+
+    .step-block {
+      border: 1px solid var(--border);
+      padding: 10px 12px;
+      background: var(--bg);
+      min-width: 0;
+    }
+
+    .step-block .step-title {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px 8px;
+      font-weight: 600;
+      margin-bottom: 8px;
+      color: var(--text);
+    }
+
+    .badge {
+      display: inline-block;
+      padding: 0 6px;
+      height: 20px;
+      line-height: 18px;
+      font-size: 11px;
+      font-weight: 500;
+      border: 1px solid var(--border);
+      color: var(--text-secondary);
+      background: var(--bg-muted);
+    }
+
+    .badge.cached {
+      color: var(--primary);
+      border-color: #91caff;
+      background: #e6f4ff;
+    }
+
+    .step-block .out {
+      min-height: 56px;
+      max-height: 180px;
+      background: var(--bg-muted);
+    }
+
+    .step-block .cases {
+      margin-top: 10px;
+      padding-top: 10px;
+      border-top: 1px dashed var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .case-item {
+      border: 1px solid var(--border);
+      padding: 8px 10px;
+      background: var(--bg-muted);
+    }
+
+    .case-item .meta {
+      margin-bottom: 6px;
+    }
+
+    .case-item .out {
+      min-height: 40px;
+      max-height: 120px;
+      background: var(--bg);
+    }
+
+    details.raw {
+      margin-top: 4px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+    }
+
+    details.raw > summary {
+      cursor: pointer;
+      padding: 8px 12px;
+      color: var(--text-secondary);
+      font-size: 13px;
+      user-select: none;
+    }
+
+    details.raw[open] > summary {
+      border-bottom: 1px solid var(--border);
+    }
+
+    #rawJson {
+      min-height: 120px;
+      max-height: 320px;
+      margin: 0;
+      border: 0;
+    }
+
+    #stdin {
+      min-height: 72px;
+      max-height: 160px;
+    }
+
+    #testCases {
+      min-height: 88px;
+      max-height: 180px;
+      font-family: var(--mono);
+      font-size: 13px;
+    }
+
+    .mode-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 16px;
+      align-items: center;
+    }
+
+    .mode-row label.radio {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      margin: 0;
+      cursor: pointer;
+      font-weight: 400;
+      color: var(--text);
+    }
+
+    .mode-row input[type="radio"] {
+      width: 14px;
+      height: 14px;
+      margin: 0;
+      accent-color: var(--primary);
+    }
+
+    .input-pane[hidden] {
+      display: none !important;
+    }
+
+    .field-lang,
+    .field-mode {
+      min-width: 140px;
     }
 
     .status {
@@ -485,11 +623,18 @@
               <option value="go">Go</option>
             </select>
           </div>
+          <div class="field field-mode">
+            <label>测例模式</label>
+            <div class="mode-row">
+              <label class="radio"><input type="radio" name="caseMode" value="single" checked /> 单测</label>
+              <label class="radio"><input type="radio" name="caseMode" value="multi" /> 多测</label>
+            </div>
+          </div>
           <div class="actions">
             <button type="button" class="btn-primary" id="btnRun">运行</button>
             <button type="button" class="btn-default" id="btnReset">重置模板</button>
           </div>
-          <span class="hint">同步 POST /api/v1/run · limits 仅约束运行步 · demo 已关鉴权</span>
+          <span class="hint">单测 → stdin（run.cases 恒 1 条）· 多测 → test_cases（编译一次按点跑）· 响应统一 steps[]</span>
         </div>
 
         <div class="field field-stack">
@@ -497,9 +642,14 @@
           <textarea id="code" spellcheck="false"></textarea>
         </div>
 
-        <div class="field">
-          <label for="stdin">标准输入 stdin</label>
-          <textarea id="stdin" spellcheck="false" placeholder="可选"></textarea>
+        <div class="field input-pane" id="paneSingle">
+          <label for="stdin">单测 stdin</label>
+          <textarea id="stdin" spellcheck="false" placeholder="写入请求 stdin；运行步 cases 固定 1 条"></textarea>
+        </div>
+
+        <div class="field input-pane" id="paneMulti" hidden>
+          <label for="testCases">多测 test_cases（每行一个 stdin）</label>
+          <textarea id="testCases" spellcheck="false" placeholder="1 2&#10;3 4&#10;100 1"></textarea>
         </div>
 
         <div class="limits">
@@ -528,27 +678,21 @@
     </section>
 
     <section class="panel">
-      <div class="panel-hd">执行结果</div>
+      <div class="panel-hd">执行结果（steps[]）</div>
       <div class="panel-bd">
         <div class="meta">
-          <span>状态 <span class="status" id="status">—</span></span>
-          <span>exit <strong id="exitCode">—</strong></span>
-          <span>time_ms <strong id="timeMs">—</strong></span>
-          <span>wall_ms <strong id="wallMs">—</strong></span>
-          <span>memory_kb <strong id="memKb">—</strong></span>
-        </div>
-        <div class="field field-stack">
-          <label>stdout</label>
-          <pre class="out" id="stdout"></pre>
-        </div>
-        <div class="field field-stack">
-          <label>stderr</label>
-          <pre class="out err" id="stderr"></pre>
+          <span>流水线 <span class="status" id="status">—</span></span>
+          <span>steps <strong id="stepCount">—</strong></span>
         </div>
         <div class="field">
-          <label>message / 错误</label>
+          <label>message</label>
           <pre class="out" id="message"></pre>
         </div>
+        <div id="stepsBox"></div>
+        <details class="raw">
+          <summary>原始 JSON（RunResult）</summary>
+          <pre class="out" id="rawJson"></pre>
+        </details>
       </div>
     </section>
   </main>
@@ -556,26 +700,63 @@
   <footer class="footer">镜像内置 gcc / g++ / Go。生产请使用带鉴权的 light-sandbox 镜像。</footer>
 
   <script>
-    // 各语言运行步限额预设（编译步走服务端 CompileLimits，不受此处影响）
+    // 各语言：单测 / 多测模板齐全（编译步走服务端 CompileLimits）
     const TEMPLATES = {
       c: {
-        code: '#include <stdio.h>\n\nint main(void) {\n  int a = 0, b = 0;\n  if (scanf("%d %d", &a, &b) == 2) {\n    printf("%d\\n", a + b);\n  } else {\n    printf("%d\\n", 1 + 1);\n  }\n  return 0;\n}\n',
-        stdin: '1 2\n',
+        code:
+          '#include <stdio.h>\n\n' +
+          'int main(void) {\n' +
+          '  int a = 0, b = 0;\n' +
+          '  if (scanf("%d %d", &a, &b) == 2) {\n' +
+          '    printf("%d\\n", a + b);\n' +
+          '  }\n' +
+          '  return 0;\n' +
+          '}\n',
+        single: { stdin: '1 2\n' },
+        multi: { testCases: '1 2\n10 20\n100 1\n' },
         limits: { cpuMs: 1000, clockMs: 3000, memoryKb: 262144, outputKb: 16384, proc: 64 },
       },
       cpp: {
-        code: '#include <bits/stdc++.h>\nusing namespace std;\n\nint main() {\n  long long a, b;\n  if (cin >> a >> b) {\n    cout << a + b << endl;\n  } else {\n    cout << 40 + 2 << endl;\n  }\n  return 0;\n}\n',
-        stdin: '3 4\n',
+        code:
+          '#include <bits/stdc++.h>\nusing namespace std;\n\n' +
+          'int main() {\n' +
+          '  long long a, b;\n' +
+          '  if (cin >> a >> b) {\n' +
+          '    cout << a + b << endl;\n' +
+          '  }\n' +
+          '  return 0;\n' +
+          '}\n',
+        single: { stdin: '3 4\n' },
+        multi: { testCases: '1 2\n3 4\n100 200\n' },
         limits: { cpuMs: 2000, clockMs: 5000, memoryKb: 262144, outputKb: 16384, proc: 64 },
       },
       go: {
-        code: 'package main\n\nimport "fmt"\n\nfunc main() {\n  var a, b int\n  if _, err := fmt.Scan(&a, &b); err == nil {\n    fmt.Println(a + b)\n  } else {\n    fmt.Println(40 + 2)\n  }\n}\n',
-        stdin: '10 32\n',
+        code:
+          'package main\n\nimport "fmt"\n\n' +
+          'func main() {\n' +
+          '  var a, b int\n' +
+          '  if _, err := fmt.Scan(&a, &b); err == nil {\n' +
+          '    fmt.Println(a + b)\n' +
+          '  }\n' +
+          '}\n',
+        single: { stdin: '10 32\n' },
+        multi: { testCases: '1 1\n2 3\n10 32\n' },
         limits: { cpuMs: 3000, clockMs: 5000, memoryKb: 524288, outputKb: 16384, proc: 128 },
       },
     };
 
     const el = (id) => document.getElementById(id);
+
+    function caseMode() {
+      const checked = document.querySelector('input[name="caseMode"]:checked');
+      return checked && checked.value === 'multi' ? 'multi' : 'single';
+    }
+
+    function syncModePanes() {
+      const multi = caseMode() === 'multi';
+      el('paneSingle').hidden = multi;
+      el('paneMulti').hidden = !multi;
+    }
 
     function applyLimits(lim) {
       el('cpuMs').value = lim.cpuMs;
@@ -585,17 +766,32 @@
       el('proc').value = lim.proc;
     }
 
+    // 按语言填充源码与单测/多测两套输入（两侧都写好，随模式切换展示）
     function applyTemplate(lang) {
       const t = TEMPLATES[lang] || TEMPLATES.c;
       el('code').value = t.code;
-      el('stdin').value = t.stdin;
+      el('stdin').value = (t.single && t.single.stdin) || '';
+      el('testCases').value = (t.multi && t.multi.testCases) || '';
       applyLimits(t.limits);
+      syncModePanes();
+    }
+
+    // 多测：非空行 → test_cases
+    function parseTestCases() {
+      const raw = (el('testCases').value || '').replace(/\r\n/g, '\n');
+      const lines = raw.split('\n').filter(function (line) {
+        return line.trim() !== '';
+      });
+      if (lines.length === 0) return null;
+      return lines.map(function (line, i) {
+        return { id: String(i + 1), stdin: line.endsWith('\n') ? line : line + '\n' };
+      });
     }
 
     function buildPayload() {
       const lang = el('lang').value;
       const code = el('code').value;
-      const stdin = el('stdin').value;
+      const mode = caseMode();
       const limits = {
         cpu_ms: Number(el('cpuMs').value) || 1000,
         clock_ms: Number(el('clockMs').value) || 3000,
@@ -604,8 +800,9 @@
         proc: Number(el('proc').value) || 64,
       };
 
+      let payload;
       if (lang === 'c') {
-        return {
+        payload = {
           language: 'c',
           files: [{ path: 'main.c', content: code }],
           steps: [
@@ -613,12 +810,10 @@
             { name: 'run', command: ['./main'] },
           ],
           artifacts: ['main'],
-          stdin,
           limits,
         };
-      }
-      if (lang === 'cpp') {
-        return {
+      } else if (lang === 'cpp') {
+        payload = {
           language: 'cpp',
           files: [{ path: 'main.cpp', content: code }],
           steps: [
@@ -626,32 +821,42 @@
             { name: 'run', command: ['./main'] },
           ],
           artifacts: ['main'],
-          stdin,
+          limits,
+        };
+      } else {
+        payload = {
+          language: 'go',
+          files: [{ path: 'main.go', content: code }],
+          steps: [
+            {
+              name: 'compile',
+              command: ['go', 'build', '-p', '1', '-o', 'main', 'main.go'],
+              env: [
+                'CGO_ENABLED=0',
+                'GOCACHE=.gocache',
+                'GOPATH=.gopath',
+                'GOTOOLCHAIN=local',
+                'GOTELEMETRY=off',
+                'GOMAXPROCS=2',
+              ],
+            },
+            { name: 'run', command: ['./main'] },
+          ],
+          artifacts: ['main'],
           limits,
         };
       }
-      return {
-        language: 'go',
-        files: [{ path: 'main.go', content: code }],
-        steps: [
-          {
-            name: 'compile',
-            command: ['go', 'build', '-p', '1', '-o', 'main', 'main.go'],
-            env: [
-              'CGO_ENABLED=0',
-              'GOCACHE=.gocache',
-              'GOPATH=.gopath',
-              'GOTOOLCHAIN=local',
-              'GOTELEMETRY=off',
-              'GOMAXPROCS=2',
-            ],
-          },
-          { name: 'run', command: ['./main'] },
-        ],
-        artifacts: ['main'],
-        stdin,
-        limits,
-      };
+
+      if (mode === 'multi') {
+        const cases = parseTestCases();
+        if (!cases || cases.length === 0) {
+          throw new Error('多测模式请至少填写一行 test_cases');
+        }
+        payload.test_cases = cases;
+      } else {
+        payload.stdin = el('stdin').value;
+      }
+      return payload;
     }
 
     function setStatus(text, kind) {
@@ -675,25 +880,131 @@
 
     function clearResult() {
       setStatus('—', '');
-      el('exitCode').textContent = '—';
-      el('timeMs').textContent = '—';
-      el('wallMs').textContent = '—';
-      el('memKb').textContent = '—';
-      el('stdout').textContent = '';
-      el('stderr').textContent = '';
+      el('stepCount').textContent = '—';
       el('message').textContent = '';
+      el('stepsBox').innerHTML = '';
+      el('rawJson').textContent = '';
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function metricRow(s) {
+      return (
+        '<div class="meta">' +
+        '<span>exit <strong>' +
+        (s.exit_code != null ? s.exit_code : '—') +
+        '</strong></span>' +
+        '<span>time_ms <strong>' +
+        (s.time_ms != null ? s.time_ms : '—') +
+        '</strong></span>' +
+        '<span>wall_ms <strong>' +
+        (s.wall_time_ms != null ? s.wall_time_ms : '—') +
+        '</strong></span>' +
+        '<span>memory_kb <strong>' +
+        (s.memory_kb != null ? s.memory_kb : '—') +
+        '</strong></span>' +
+        (s.oom_killed ? '<span>oom <strong>true</strong></span>' : '') +
+        '</div>'
+      );
+    }
+
+    function ioBlock(label, text, err) {
+      if (!text) return '';
+      return (
+        '<div class="field field-stack"><label>' +
+        label +
+        '</label><pre class="out' +
+        (err ? ' err' : '') +
+        '">' +
+        escapeHtml(text) +
+        '</pre></div>'
+      );
+    }
+
+    // 渲染单个 ExecResult（与 step 平铺字段同源）
+    function renderExec(c, j) {
+      const item = c || {};
+      const cid = item.id || String(j + 1);
+      return (
+        '<div class="case-item">' +
+        '<div class="meta">' +
+        '<span>case <strong>#' +
+        escapeHtml(cid) +
+        '</strong></span>' +
+        '<span class="status ' +
+        statusKind(item.status) +
+        '">' +
+        escapeHtml(item.status || '—') +
+        '</span></div>' +
+        metricRow(item) +
+        ioBlock('stdout', item.stdout || '') +
+        ioBlock('stderr', item.stderr || '', true) +
+        (item.message ? ioBlock('message', item.message) : '') +
+        '</div>'
+      );
+    }
+
+    // 统一渲染一步：任意 step 字段集相同
+    function renderStep(step, i) {
+      const s = step || {};
+      const name = s.name || 'step-' + i;
+      const cases = Array.isArray(s.cases) ? s.cases : [];
+      const badges =
+        (s.cached ? '<span class="badge cached">cached</span>' : '') +
+        '<span class="badge">cases ' +
+        cases.length +
+        '</span>';
+
+      let casesHtml = '';
+      if (cases.length > 0) {
+        casesHtml =
+          '<div class="cases"><div class="meta">cases（与平铺字段同源）</div>' +
+          cases.map(renderExec).join('') +
+          '</div>';
+      }
+
+      return (
+        '<div class="step-block">' +
+        '<div class="step-title">' +
+        '<span>[' +
+        (s.index != null ? s.index : i) +
+        '] ' +
+        escapeHtml(name) +
+        '</span>' +
+        '<span class="status ' +
+        statusKind(s.status) +
+        '">' +
+        escapeHtml(s.status || '—') +
+        '</span>' +
+        badges +
+        '</div>' +
+        metricRow(s) +
+        ioBlock('stdout', s.stdout || '') +
+        ioBlock('stderr', s.stderr || '', true) +
+        (s.message ? ioBlock('message', s.message) : '') +
+        casesHtml +
+        '</div>'
+      );
     }
 
     function showResult(data) {
       const r = data || {};
       setStatus(r.status || '—', statusKind(r.status));
-      el('exitCode').textContent = r.exit_code != null ? String(r.exit_code) : '—';
-      el('timeMs').textContent = r.time_ms != null ? String(r.time_ms) : '—';
-      el('wallMs').textContent = r.wall_time_ms != null ? String(r.wall_time_ms) : '—';
-      el('memKb').textContent = r.memory_kb != null ? String(r.memory_kb) : '—';
-      el('stdout').textContent = r.stdout || '';
-      el('stderr').textContent = r.stderr || '';
       el('message').textContent = r.message || '';
+      const steps = Array.isArray(r.steps) ? r.steps : [];
+      el('stepCount').textContent = String(steps.length);
+      el('stepsBox').innerHTML = steps.map(renderStep).join('');
+      try {
+        el('rawJson').textContent = JSON.stringify(r, null, 2);
+      } catch (e) {
+        el('rawJson').textContent = String(r);
+      }
     }
 
     async function refreshHealth() {
@@ -728,10 +1039,18 @@
       clearResult();
       setStatus('运行中…', 'warn');
       try {
+        let payload;
+        try {
+          payload = buildPayload();
+        } catch (e) {
+          setStatus('参数错误', 'bad');
+          el('message').textContent = e && e.message ? e.message : String(e);
+          return;
+        }
         const res = await fetch('/api/v1/run', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(buildPayload()),
+          body: JSON.stringify(payload),
         });
         const body = await res.json();
         if (!body || body.code !== 0) {
@@ -750,8 +1069,17 @@
       }
     }
 
-    el('lang').addEventListener('change', () => applyTemplate(el('lang').value));
-    el('btnReset').addEventListener('click', () => applyTemplate(el('lang').value));
+    el('lang').addEventListener('change', function () {
+      applyTemplate(el('lang').value);
+    });
+    document.querySelectorAll('input[name="caseMode"]').forEach(function (node) {
+      node.addEventListener('change', function () {
+        syncModePanes();
+      });
+    });
+    el('btnReset').addEventListener('click', function () {
+      applyTemplate(el('lang').value);
+    });
     el('btnRun').addEventListener('click', run);
     el('btnHealth').addEventListener('click', refreshHealth);
 

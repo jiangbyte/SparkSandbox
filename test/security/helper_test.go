@@ -65,6 +65,24 @@ func runPython(t *testing.T, eng *sandbox.Engine, code string, lim sandbox.Limit
 	return res
 }
 
+// lastStep 取流水线最后一步；无则零值（统一 steps[] 契约）。
+func lastStep(res *sandbox.RunResult) sandbox.StepResult {
+	if res == nil {
+		return sandbox.StepResult{Cases: []sandbox.ExecResult{}}
+	}
+	if s := res.LastStep(); s != nil {
+		return *s
+	}
+	return sandbox.StepResult{Cases: []sandbox.ExecResult{}}
+}
+
+func lastStdout(res *sandbox.RunResult) string { return lastStep(res).Stdout }
+func lastStderr(res *sandbox.RunResult) string { return lastStep(res).Stderr }
+func lastTimeMs(res *sandbox.RunResult) int64  { return lastStep(res).TimeMs }
+func lastWallMs(res *sandbox.RunResult) int64  { return lastStep(res).WallTimeMs }
+func lastMemKb(res *sandbox.RunResult) int64   { return lastStep(res).MemoryKb }
+func lastOOM(res *sandbox.RunResult) bool      { return lastStep(res).OOMKilled }
+
 func baseLimits() sandbox.Limits {
 	return sandbox.Limits{
 		CPUMs: 1000, ClockMs: 3000, MemoryKb: 65536,

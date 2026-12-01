@@ -63,13 +63,13 @@ func TestWorkdirCleanup(t *testing.T) {
 	lim.Proc = 64
 	first := runPython(t, eng, "open('leftover.txt','w').write('x')\nprint('wrote')\n", lim)
 	if first.Status != sandbox.StatusAccepted {
-		t.Fatalf("准备文件失败 status=%s err=%q msg=%q", first.Status, first.Stderr, first.Message)
+		t.Fatalf("准备文件失败 status=%s err=%q msg=%q", first.Status, lastStderr(first), first.Message)
 	}
 	res := runPython(t, eng, "import os\nprint('exists', os.path.exists('leftover.txt'))\n", lim)
 	if res.Status != sandbox.StatusAccepted {
-		t.Fatalf("status=%s stderr=%q msg=%q", res.Status, res.Stderr, res.Message)
+		t.Fatalf("status=%s stderr=%q msg=%q", res.Status, lastStderr(res), res.Message)
 	}
-	if !strings.Contains(res.Stdout, "exists False") {
-		t.Fatalf("workdir 应被清理，得到 %q", res.Stdout)
+	if !strings.Contains(lastStdout(res), "exists False") {
+		t.Fatalf("workdir 应被清理，得到 %q", lastStdout(res))
 	}
 }

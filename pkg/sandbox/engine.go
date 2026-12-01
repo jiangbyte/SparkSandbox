@@ -141,18 +141,18 @@ func (e *Engine) Run(ctx context.Context, req *RunRequest) (*RunResult, error) {
 	// 1. 运行限额：请求 limits 覆盖 DefaultLimits；网络仅运行步可开
 	runLim := MergeLimits(e.cfg.DefaultLimits, req.Limits)
 	runLim.Network = req.Limits.Network
-	// 2. 编译限额：独立 CompileLimits，不继承题面 limits；编译始终禁网
+	// 2. 编译限额：独立 CompileLimits；编译始终禁网
 	compileLim := e.cfg.CompileLimits
 	compileLim.Network = false
 
 	cases, err := normalizeTestCases(req)
 	if err != nil {
-		return &RunResult{Status: StatusFileError, Message: err.Error()}, nil
+		return &RunResult{Status: StatusFileError, Message: err.Error(), Steps: []StepResult{}}, nil
 	}
 
 	steps, err := ResolveSteps(req)
 	if err != nil {
-		return &RunResult{Status: StatusFileError, Message: err.Error()}, nil
+		return &RunResult{Status: StatusFileError, Message: err.Error(), Steps: []StepResult{}}, nil
 	}
 
 	files := make([]linux.FileContent, 0, len(req.Files))
@@ -162,61 +162,70 @@ func (e *Engine) Run(ctx context.Context, req *RunRequest) (*RunResult, error) {
 
 	workDir, err := e.runner.PrepareWorkdir(files)
 	if err != nil {
-		return &RunResult{Status: StatusFileError, Message: "准备文件失败"}, nil
+		return &RunResult{Status: StatusFileError, Message: "准备文件失败", Steps: []StepResult{}}, nil
 	}
 	defer e.runner.CleanupWorkdir(workDir)
 
 	compileStepLim := toLinuxLimits(compileLim)
 	runStepLim := toLinuxLimits(runLim)
-	buildSteps := steps[:len(steps)-1]
-	// 3. 有编译步且声明 artifacts 时先查缓存；命中则跳过编译
+	origBuild := steps[:len(steps)-1]
+	buildSteps := origBuild
+	stepOut := make([]StepResult, 0, len(steps))
+
+	// 3. 有编译步且声明 artifacts 时先查缓存；命中则跳过真实编译
 	cacheKey := ""
+	cacheHit := false
 	if len(buildSteps) > 0 && len(req.Artifacts) > 0 && e.cache != nil && e.cache.Enabled() {
 		cacheKey = CompileCacheKey(req.Language, buildSteps, req.Files)
 		if e.cache.Get(cacheKey, workDir) {
+			cacheHit = true
 			buildSteps = nil
 		}
 	}
+	if cacheHit {
+		for i, step := range origBuild {
+			stepOut = append(stepOut, cachedStepResult(i, step.Name))
+		}
+	}
+
 	// 4. 未命中则执行编译（宽限额），成功后按 artifacts 写入缓存
-	for _, step := range buildSteps {
+	for i, step := range buildSteps {
 		env := append(append([]string{}, req.Env...), step.Env...)
 		env = absolutizeWorkdirEnv(env, e.runner.WorkMount)
 		raw := e.runner.RunStep(ctx, workDir, step.Command, "", env, compileStepLim)
-		res := fromLinuxResult(raw)
-		if res.Status != StatusAccepted {
-			if step.Name == "compile" && res.Status == StatusNonZeroExit {
-				res.Message = "编译失败"
-			}
-			return &res, nil
+		sr := stepFromLinux(i, step.Name, false, raw)
+		if step.Name == "compile" && sr.Status == StatusNonZeroExit {
+			sr.Message = "编译失败"
+		}
+		stepOut = append(stepOut, sr)
+		if sr.Status != StatusAccepted {
+			return &RunResult{Status: sr.Status, Message: sr.Message, Steps: stepOut}, nil
 		}
 	}
-	if cacheKey != "" && len(buildSteps) > 0 && len(req.Artifacts) > 0 {
+	if cacheKey != "" && !cacheHit && len(origBuild) > 0 && len(req.Artifacts) > 0 {
 		_ = e.cache.Put(cacheKey, req.Language, workDir, req.Artifacts)
 	}
 
-	// 5. 运行步：按测试点多次执行，套请求/默认运行限额
+	// 5. 运行步：按测试点执行，产出统一 StepResult（cases 至少 1 条）
 	runStep := steps[len(steps)-1]
 	runEnv := append(append([]string{}, req.Env...), runStep.Env...)
 	runEnv = absolutizeWorkdirEnv(runEnv, e.runner.WorkMount)
+	runIndex := len(steps) - 1
 
-	caseResults := make([]CaseResult, 0, len(cases))
+	caseResults := make([]ExecResult, 0, len(cases))
 	for _, tc := range cases {
 		if err := ctx.Err(); err != nil {
 			break
 		}
 		raw := e.runner.RunStep(ctx, workDir, runStep.Command, tc.Stdin, runEnv, runStepLim)
-		one := fromLinuxResult(raw)
-		cr := CaseResult{
-			ID: tc.ID, Status: one.Status, ExitCode: one.ExitCode, Signal: one.Signal,
-			TimeMs: one.TimeMs, WallTimeMs: one.WallTimeMs, MemoryKb: one.MemoryKb,
-			Stdout: one.Stdout, Stderr: one.Stderr, Message: one.Message, OOMKilled: one.OOMKilled,
-		}
-		caseResults = append(caseResults, cr)
-		if req.StopOnFail && cr.Status != StatusAccepted {
+		caseResults = append(caseResults, execFromLinux(tc.ID, raw))
+		if req.StopOnFail && caseResults[len(caseResults)-1].Status != StatusAccepted {
 			break
 		}
 	}
-	return aggregateCaseResults(caseResults), nil
+	runSR := aggregateRunStep(runIndex, runStep.Name, caseResults)
+	stepOut = append(stepOut, runSR)
+	return &RunResult{Status: runSR.Status, Message: runSR.Message, Steps: stepOut}, nil
 }
 
 // normalizeTestCases 归一化测试点：优先 test_cases，否则退回单 stdin。
@@ -241,24 +250,35 @@ func normalizeTestCases(req *RunRequest) ([]TestCase, error) {
 	return []TestCase{{ID: "1", Stdin: req.Stdin}}, nil
 }
 
-// aggregateCaseResults 汇总多测结果：状态取首个失败，时间/内存取峰值，墙钟求和。
-func aggregateCaseResults(cases []CaseResult) *RunResult {
+// aggregateRunStep 将测点列表汇聚为运行步 StepResult（平铺计量 + cases）。
+// 只做资源/执行态汇聚，不写判题结论；对错由业务系统自行判定。
+func aggregateRunStep(index int, name string, cases []ExecResult) StepResult {
+	if name == "" {
+		name = "run"
+	}
 	if len(cases) == 0 {
-		return &RunResult{Status: StatusInternalError, Message: "无测试点结果"}
+		return StepResult{
+			Index: index, Name: name, Cached: false,
+			Status: StatusInternalError, Message: "无子任务结果",
+			Cases: []ExecResult{},
+		}
 	}
 	if len(cases) == 1 {
 		c := cases[0]
-		return &RunResult{
+		return StepResult{
+			Index: index, Name: name, Cached: false,
 			Status: c.Status, ExitCode: c.ExitCode, Signal: c.Signal,
 			TimeMs: c.TimeMs, WallTimeMs: c.WallTimeMs, MemoryKb: c.MemoryKb,
 			Stdout: c.Stdout, Stderr: c.Stderr, Message: c.Message, OOMKilled: c.OOMKilled,
-			Cases: cases,
+			Cases: []ExecResult{c},
 		}
 	}
-	out := &RunResult{
-		Status: StatusAccepted,
-		Cases:  cases,
+	// 1. 初始化平铺字段；执行态默认 Accepted，遇首个非 Accepted 子任务则覆盖
+	out := StepResult{
+		Index: index, Name: name, Cached: false,
+		Status: StatusAccepted, Cases: cases,
 	}
+	// 2. 汇聚 CPU/内存峰值、墙钟求和、OOM；透传首个异常子任务的 exit/IO/message（不改写文案）
 	for _, c := range cases {
 		if c.TimeMs > out.TimeMs {
 			out.TimeMs = c.TimeMs
@@ -274,16 +294,62 @@ func aggregateCaseResults(cases []CaseResult) *RunResult {
 			out.Status = c.Status
 			out.ExitCode = c.ExitCode
 			out.Signal = c.Signal
+			out.Stdout = c.Stdout
+			out.Stderr = c.Stderr
 			out.Message = c.Message
-			if out.Message == "" {
-				out.Message = fmt.Sprintf("测试点 %s: %s", c.ID, c.Status)
+		}
+	}
+	// 3. 全部正常结束时，stdout/stderr 取首个非空，便于扫一眼；message 保持空（不做判题表述）
+	if out.Status == StatusAccepted {
+		for _, c := range cases {
+			if out.Stdout == "" && c.Stdout != "" {
+				out.Stdout = c.Stdout
+			}
+			if out.Stderr == "" && c.Stderr != "" {
+				out.Stderr = c.Stderr
 			}
 		}
 	}
-	if out.Status == StatusAccepted {
-		out.Message = fmt.Sprintf("%d 个测试点全部通过", len(cases))
-	}
 	return out
+}
+
+func cachedStepResult(index int, name string) StepResult {
+	if name == "" {
+		name = "compile"
+	}
+	return StepResult{
+		Index: index, Name: name, Cached: true,
+		Status: StatusAccepted, Cases: []ExecResult{},
+	}
+}
+
+func stepFromLinux(index int, name string, cached bool, r linux.Result) StepResult {
+	if name == "" {
+		name = "compile"
+	}
+	return StepResult{
+		Index: index, Name: name, Cached: cached,
+		Status: Status(r.Status), ExitCode: r.ExitCode, Signal: r.Signal,
+		TimeMs: r.TimeMs, WallTimeMs: r.WallTimeMs, MemoryKb: r.MemoryKb,
+		Stdout: r.Stdout, Stderr: r.Stderr, Message: r.Message, OOMKilled: r.OOMKilled,
+		Cases: []ExecResult{},
+	}
+}
+
+func execFromLinux(id string, r linux.Result) ExecResult {
+	return ExecResult{
+		ID: id, Status: Status(r.Status), ExitCode: r.ExitCode, Signal: r.Signal,
+		TimeMs: r.TimeMs, WallTimeMs: r.WallTimeMs, MemoryKb: r.MemoryKb,
+		Stdout: r.Stdout, Stderr: r.Stderr, Message: r.Message, OOMKilled: r.OOMKilled,
+	}
+}
+
+// LastStep 返回流水线最后一步（通常为 run）；无则 nil。
+func (r *RunResult) LastStep() *StepResult {
+	if r == nil || len(r.Steps) == 0 {
+		return nil
+	}
+	return &r.Steps[len(r.Steps)-1]
 }
 
 // absolutizeWorkdirEnv 将相对 GOCACHE/GOPATH 转为沙箱内统一挂载点绝对路径。
@@ -309,21 +375,6 @@ func toLinuxLimits(l Limits) linux.Limits {
 		CPUMs: l.CPUMs, ClockMs: l.ClockMs, MemoryKb: l.MemoryKb,
 		StackKb: l.StackKb, OutputKb: l.OutputKb, Proc: l.Proc,
 		Network: l.Network, FileSizeKb: l.FileSizeKb,
-	}
-}
-
-func fromLinuxResult(r linux.Result) RunResult {
-	return RunResult{
-		Status:     Status(r.Status),
-		ExitCode:   r.ExitCode,
-		Signal:     r.Signal,
-		TimeMs:     r.TimeMs,
-		WallTimeMs: r.WallTimeMs,
-		MemoryKb:   r.MemoryKb,
-		Stdout:     r.Stdout,
-		Stderr:     r.Stderr,
-		Message:    r.Message,
-		OOMKilled:  r.OOMKilled,
 	}
 }
 

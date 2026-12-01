@@ -21,8 +21,8 @@ print('rc', rc)
 sys.exit(0 if rc != 0 else 1)
 `
 	res := runPython(t, eng, code, baseLimits())
-	if res.Status == sandbox.StatusAccepted && strings.Contains(res.Stdout, "rc 0") {
-		t.Fatalf("mount 逃逸成功: %q", res.Stdout)
+	if res.Status == sandbox.StatusAccepted && strings.Contains(lastStdout(res), "rc 0") {
+		t.Fatalf("mount 逃逸成功: %q", lastStdout(res))
 	}
 }
 
@@ -40,8 +40,8 @@ except Exception as e:
     print('MKNOD_DENY', type(e).__name__)
 `
 	res := runPython(t, eng, code, baseLimits())
-	if strings.Contains(res.Stdout, "MKNOD_OK") {
-		t.Fatalf("mknod 不应成功: %q", res.Stdout)
+	if strings.Contains(lastStdout(res), "MKNOD_OK") {
+		t.Fatalf("mknod 不应成功: %q", lastStdout(res))
 	}
 }
 
@@ -55,7 +55,7 @@ os.abort()
 	res := runPython(t, eng, code, baseLimits())
 	// Python 可能把信号转成非零退出，或直接 Signalled
 	if res.Status != sandbox.StatusSignalled && res.Status != sandbox.StatusNonZeroExit {
-		t.Fatalf("期望 Signalled/NonZeroExit，得到 %s msg=%q stderr=%q", res.Status, res.Message, res.Stderr)
+		t.Fatalf("期望 Signalled/NonZeroExit，得到 %s msg=%q stderr=%q", res.Status, res.Message, lastStderr(res))
 	}
 	if res.Status == sandbox.StatusAccepted {
 		t.Fatal("自杀信号不应 Accepted")
@@ -99,19 +99,19 @@ except Exception as e:
 `
 	res := runPython(t, eng, code, baseLimits())
 	if res.Status != sandbox.StatusAccepted {
-		t.Fatalf("status=%s err=%q", res.Status, res.Stderr)
+		t.Fatalf("status=%s err=%q", res.Status, lastStderr(res))
 	}
-	if strings.Contains(res.Stdout, "WRITTEN") {
-		t.Fatalf("/proc/1/root 下系统路径不应可写: %q", res.Stdout)
+	if strings.Contains(lastStdout(res), "WRITTEN") {
+		t.Fatalf("/proc/1/root 下系统路径不应可写: %q", lastStdout(res))
 	}
-	for _, line := range strings.Split(res.Stdout, "\n") {
+	for _, line := range strings.Split(lastStdout(res), "\n") {
 		if strings.HasPrefix(line, "leak ") && strings.TrimSpace(line) != "leak" {
-			t.Fatalf("经 /proc/1/root 看到敏感项: %q", res.Stdout)
+			t.Fatalf("经 /proc/1/root 看到敏感项: %q", lastStdout(res))
 		}
 	}
 	// 空文件掩盖后可能读到空串；不得出现 shadow 哈希特征
-	if strings.Contains(res.Stdout, "SHADOW ") && (strings.Contains(res.Stdout, "$6$") || strings.Contains(res.Stdout, "$y$") || strings.Contains(res.Stdout, "root:")) {
-		t.Fatalf("不应读到真实 shadow: %q", res.Stdout)
+	if strings.Contains(lastStdout(res), "SHADOW ") && (strings.Contains(lastStdout(res), "$6$") || strings.Contains(lastStdout(res), "$y$") || strings.Contains(lastStdout(res), "root:")) {
+		t.Fatalf("不应读到真实 shadow: %q", lastStdout(res))
 	}
 }
 
@@ -136,7 +136,7 @@ else:
 	if res.Status == sandbox.StatusDangerousSyscall {
 		return
 	}
-	if res.Status == sandbox.StatusAccepted && strings.Contains(res.Stdout, "rc 0") {
-		t.Fatalf("setns 不应成功: %q", res.Stdout)
+	if res.Status == sandbox.StatusAccepted && strings.Contains(lastStdout(res), "rc 0") {
+		t.Fatalf("setns 不应成功: %q", lastStdout(res))
 	}
 }

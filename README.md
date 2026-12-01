@@ -190,22 +190,41 @@ HTTP JSON 字段名与下表一致；gRPC 为同义 snake_case（见 [`pb/sandbo
 
 单次请求最多 **64** 个测点。若同时传 `stdin` 与 `test_cases`，以 `test_cases` 为准。
 
-#### `CaseResult` / 单次运行结果字段
+#### 响应结构（统一 `steps[]`，无顶层计量）
+
+`RunResult` 只有流水线结论与逐步结果；计量全部在 `steps[i]`，**任意一步字段集完全一致**，业务只需一套 `StepResult` / `ExecResult` 解析。
+
+沙箱**不做判题**：多测只汇聚资源与各点执行态（`cases[]`），不会写「全部通过」之类结论；对错由业务系统根据 stdout / status 自行判定。
+
+```text
+RunResult:  status, message, steps[]
+StepResult: index, name, cached, + ExecResult 同名字段平铺, cases[]
+ExecResult: id, status, exit_code, signal, time_ms, wall_time_ms,
+            memory_kb, stdout, stderr, message, oom_killed
+```
+
+| 场景 | step 平铺计量 | `cases` |
+| --- | --- | --- |
+| 编译 / 非最后一步 | 该次执行实测 | 恒为 `[]` |
+| 编译缓存命中 | 全 0，`status=Accepted`，`cached=true` | `[]` |
+| 单测运行（仅 stdin） | 该次运行实测 | **固定 1 条**（`id` 默认 `"1"`），与平铺一致 |
+| 多测运行 | 各 case 汇总（CPU/内存峰值、墙钟求和） | N 条完整 `ExecResult` |
+
+#### `ExecResult` 字段
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
-| `id` | string | 测点 ID（多测时） |
+| `id` | string | 测点 ID；step 平铺处恒为空串 |
 | `status` | string | 见下方状态枚举 |
 | `exit_code` | int | 进程退出码 |
 | `signal` | int | 终止信号（若有） |
-| `time_ms` | int64 | CPU 时间（ms）；多测顶层为各点峰值 |
-| `wall_time_ms` | int64 | 墙钟时间（ms）；多测顶层为各点之和 |
-| `memory_kb` | int64 | 峰值内存（KiB）；多测顶层为各点峰值 |
+| `time_ms` | int64 | CPU 时间（ms）；多测汇总为各点峰值 |
+| `wall_time_ms` | int64 | 墙钟时间（ms）；多测汇总为各点之和 |
+| `memory_kb` | int64 | 峰值内存（KiB）；多测汇总为各点峰值 |
 | `stdout` | string | 标准输出 |
 | `stderr` | string | 标准错误 |
 | `message` | string | 补充说明 |
 | `oom_killed` | bool | 是否因 cgroup OOM 被杀 |
-| `cases` | `CaseResult[]` | 仅顶层多测结果有：各测点明细 |
 
 #### `status` 枚举
 
@@ -265,7 +284,7 @@ HTTP JSON 字段名与下表一致；gRPC 为同义 snake_case（见 [`pb/sandbo
 | `name` | string | 否 | 缺省时编译步为 `compile`，运行步为 `run` |
 | `env` | string[] | 否 | 该步附加环境变量 |
 
-响应 `data`：见「`CaseResult` / 单次运行结果字段」。多测时含 `cases`，顶层为汇总。
+响应 `data`：`status` + `message` + `steps[]`（见「响应结构」）。计量与 `cases` 只在各 `steps[i]` 内，无顶层 `time_ms` / `stdout` 等别名。
 
 示例：
 
@@ -285,6 +304,34 @@ curl -s localhost:8888/api/v1/run -H 'Content-Type: application/json' -d '{
   "stop_on_fail": true,
   "limits": {"cpu_ms": 2000, "clock_ms": 5000, "memory_kb": 262144}
 }'
+```
+
+响应 `data` 形状（字段集固定；编译步 `cases=[]`，运行步至少 1 条）：
+
+```json
+{
+  "status": "Accepted",
+  "message": "",
+  "steps": [
+    {
+      "index": 0, "name": "compile", "cached": false,
+      "status": "Accepted", "exit_code": 0, "signal": 0,
+      "time_ms": 180, "wall_time_ms": 210, "memory_kb": 120000,
+      "stdout": "", "stderr": "", "message": "", "oom_killed": false,
+      "cases": []
+    },
+    {
+      "index": 1, "name": "run", "cached": false,
+      "status": "Accepted", "exit_code": 0, "signal": 0,
+      "time_ms": 12, "wall_time_ms": 25, "memory_kb": 9000,
+      "stdout": "3\n", "stderr": "", "message": "", "oom_killed": false,
+      "cases": [
+        {"id": "1", "status": "Accepted", "exit_code": 0, "signal": 0, "time_ms": 12, "wall_time_ms": 13, "memory_kb": 9000, "stdout": "3\n", "stderr": "", "message": "", "oom_killed": false},
+        {"id": "2", "status": "Accepted", "exit_code": 0, "signal": 0, "time_ms": 10, "wall_time_ms": 12, "memory_kb": 8800, "stdout": "7\n", "stderr": "", "message": "", "oom_killed": false}
+      ]
+    }
+  ]
+}
 ```
 
 ### `POST /api/v1/tasks`（异步提交）
@@ -513,10 +560,12 @@ GitHub Actions（[`.github/workflows/ci.yml`](.github/workflows/ci.yml)）：
 
 ## 资源计量
 
+计量挂在每个 `steps[i]`（及运行步的 `cases[]`）上，含义一致：
+
 | 字段 | 含义 |
 | --- | --- |
 | `time_ms` | CPU 时间（cgroup `cpu.stat` / v1 `cpuacct.usage`，不足时回退 `rusage`） |
-| `wall_time_ms` | 墙钟时间（多测为各点之和） |
+| `wall_time_ms` | 墙钟时间（多测汇总为各点之和） |
 | `memory_kb` | 峰值内存（v2 `memory.peak` / v1 `memory.max_usage_in_bytes` + 采样） |
 | `oom_killed` | 是否触发 cgroup OOM（用于准确判定 MLE） |
 

@@ -14,13 +14,13 @@ func TestAcceptedHello(t *testing.T) {
 	eng := newTestEngine(t, true)
 	res := runPython(t, eng, "print('ok')\n", baseLimits())
 	if res.Status != sandbox.StatusAccepted {
-		t.Fatalf("status=%s stderr=%q msg=%q", res.Status, res.Stderr, res.Message)
+		t.Fatalf("status=%s stderr=%q msg=%q", res.Status, lastStderr(res), res.Message)
 	}
-	if !strings.Contains(res.Stdout, "ok") {
-		t.Fatalf("stdout=%q", res.Stdout)
+	if !strings.Contains(lastStdout(res), "ok") {
+		t.Fatalf("stdout=%q", lastStdout(res))
 	}
-	if res.MemoryKb <= 0 {
-		t.Fatalf("memory_kb should > 0, got %d", res.MemoryKb)
+	if lastMemKb(res) <= 0 {
+		t.Fatalf("memory_kb should > 0, got %d", lastMemKb(res))
 	}
 }
 
@@ -32,7 +32,7 @@ func TestCPUTimeout(t *testing.T) {
 	lim.ClockMs = 1500
 	res := runPython(t, eng, "while True:\n    pass\n", lim)
 	if res.Status != sandbox.StatusTLE {
-		t.Fatalf("期望 TLE，得到 %s msg=%q stderr=%q", res.Status, res.Message, res.Stderr)
+		t.Fatalf("期望 TLE，得到 %s msg=%q stderr=%q", res.Status, res.Message, lastStderr(res))
 	}
 }
 
@@ -56,7 +56,7 @@ func TestMemoryLimit(t *testing.T) {
 	lim.ClockMs = 3000
 	res := runPython(t, eng, "a=[]\nwhile True:\n    a.append('x'*10**6)\n", lim)
 	if res.Status != sandbox.StatusMLE && res.Status != sandbox.StatusSignalled && res.Status != sandbox.StatusNonZeroExit {
-		t.Fatalf("期望内存受限相关状态，得到 %s msg=%q stderr=%q mem=%d", res.Status, res.Message, res.Stderr, res.MemoryKb)
+		t.Fatalf("期望内存受限相关状态，得到 %s msg=%q stderr=%q mem=%d", res.Status, res.Message, lastStderr(res), lastMemKb(res))
 	}
 	// 不应拖死宿主机：至少在限额附近被拦
 	if res.Status == sandbox.StatusAccepted {
@@ -71,10 +71,10 @@ func TestOutputLimit(t *testing.T) {
 	lim.OutputKb = 1 // 1KB
 	res := runPython(t, eng, "print('A'*100000)\n", lim)
 	if res.Status != sandbox.StatusOLE {
-		t.Fatalf("期望 OLE，得到 %s out_len=%d", res.Status, len(res.Stdout))
+		t.Fatalf("期望 OLE，得到 %s out_len=%d", res.Status, len(lastStdout(res)))
 	}
-	if len(res.Stdout) > 2048 {
-		t.Fatalf("输出收集过长: %d", len(res.Stdout))
+	if len(lastStdout(res)) > 2048 {
+		t.Fatalf("输出收集过长: %d", len(lastStdout(res)))
 	}
 }
 
@@ -100,7 +100,7 @@ for i in range(50):
 print('spawned', ok)
 `
 	res := runPython(t, eng, code, lim)
-	if res.Status == sandbox.StatusAccepted && strings.Contains(res.Stdout, "spawned 50") {
-		t.Fatalf("进程数限制未生效: %q", res.Stdout)
+	if res.Status == sandbox.StatusAccepted && strings.Contains(lastStdout(res), "spawned 50") {
+		t.Fatalf("进程数限制未生效: %q", lastStdout(res))
 	}
 }

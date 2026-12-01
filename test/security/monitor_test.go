@@ -16,18 +16,18 @@ func TestResourceAccountingCPU(t *testing.T) {
 	lim.ClockMs = 3000
 	res := runPython(t, eng, "for i in range(10**7):\n    pass\nprint('done')\n", lim)
 	if res.Status != sandbox.StatusAccepted {
-		t.Fatalf("status=%s err=%q", res.Status, res.Stderr)
+		t.Fatalf("status=%s err=%q", res.Status, lastStderr(res))
 	}
-	if res.TimeMs <= 0 {
-		t.Fatalf("cpu time_ms 应 > 0, got %d", res.TimeMs)
+	if lastTimeMs(res) <= 0 {
+		t.Fatalf("cpu time_ms 应 > 0, got %d", lastTimeMs(res))
 	}
-	if res.WallTimeMs <= 0 {
-		t.Fatalf("wall_time_ms 应 > 0, got %d", res.WallTimeMs)
+	if lastWallMs(res) <= 0 {
+		t.Fatalf("wall_time_ms 应 > 0, got %d", lastWallMs(res))
 	}
-	if res.MemoryKb <= 0 {
-		t.Fatalf("memory_kb 应 > 0, got %d", res.MemoryKb)
+	if lastMemKb(res) <= 0 {
+		t.Fatalf("memory_kb 应 > 0, got %d", lastMemKb(res))
 	}
-	t.Logf("cpu=%dms wall=%dms mem=%dKB", res.TimeMs, res.WallTimeMs, res.MemoryKb)
+	t.Logf("cpu=%dms wall=%dms mem=%dKB", lastTimeMs(res), lastWallMs(res), lastMemKb(res))
 }
 
 func TestCPUNotInflatedBySleep(t *testing.T) {
@@ -38,19 +38,19 @@ func TestCPUNotInflatedBySleep(t *testing.T) {
 	lim.ClockMs = 3000
 	res := runPython(t, eng, "import time\ntime.sleep(0.4)\nprint('slept')\n", lim)
 	if res.Status != sandbox.StatusAccepted {
-		t.Fatalf("status=%s err=%q", res.Status, res.Stderr)
+		t.Fatalf("status=%s err=%q", res.Status, lastStderr(res))
 	}
-	if res.WallTimeMs < 300 {
-		t.Fatalf("墙钟应反映 sleep, wall=%d", res.WallTimeMs)
+	if lastWallMs(res) < 300 {
+		t.Fatalf("墙钟应反映 sleep, wall=%d", lastWallMs(res))
 	}
 	// CPU 不应被墙钟兜底抬到接近 sleep 时长
-	if res.TimeMs >= res.WallTimeMs {
-		t.Fatalf("CPU 计量被墙钟污染: cpu=%d wall=%d", res.TimeMs, res.WallTimeMs)
+	if lastTimeMs(res) >= lastWallMs(res) {
+		t.Fatalf("CPU 计量被墙钟污染: cpu=%d wall=%d", lastTimeMs(res), lastWallMs(res))
 	}
-	if res.TimeMs > 200 {
-		t.Fatalf("sleep 场景 CPU 应很小, cpu=%d", res.TimeMs)
+	if lastTimeMs(res) > 200 {
+		t.Fatalf("sleep 场景 CPU 应很小, cpu=%d", lastTimeMs(res))
 	}
-	t.Logf("sleep accounting cpu=%d wall=%d mem=%d", res.TimeMs, res.WallTimeMs, res.MemoryKb)
+	t.Logf("sleep accounting cpu=%d wall=%d mem=%d", lastTimeMs(res), lastWallMs(res), lastMemKb(res))
 }
 
 func TestMemoryPeakReportedOnMLE(t *testing.T) {
@@ -64,10 +64,10 @@ func TestMemoryPeakReportedOnMLE(t *testing.T) {
 		t.Fatalf("期望 MLE 相关, got %s", res.Status)
 	}
 	// 峰值应接近限额（允许一定误差）
-	if res.MemoryKb <= 0 {
-		t.Fatalf("MLE 时仍应上报 memory_kb, got %d oom=%v", res.MemoryKb, res.OOMKilled)
+	if lastMemKb(res) <= 0 {
+		t.Fatalf("MLE 时仍应上报 memory_kb, got %d oom=%v", lastMemKb(res), lastOOM(res))
 	}
-	t.Logf("status=%s mem=%d oom=%v wall=%d", res.Status, res.MemoryKb, res.OOMKilled, res.WallTimeMs)
+	t.Logf("status=%s mem=%d oom=%v wall=%d", res.Status, lastMemKb(res), lastOOM(res), lastWallMs(res))
 }
 
 func TestHealthReportsCgroupVersion(t *testing.T) {

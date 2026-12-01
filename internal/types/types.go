@@ -4,18 +4,18 @@
 
 package types
 
-type CaseResult struct {
-	Id         string `json:"id,optional"`
+type ExecResult struct {
+	Id         string `json:"id"`
 	Status     string `json:"status"`
 	ExitCode   int    `json:"exit_code"`
-	Signal     int    `json:"signal,optional"`
+	Signal     int    `json:"signal"`
 	TimeMs     int64  `json:"time_ms"`
-	WallTimeMs int64  `json:"wall_time_ms,optional"`
+	WallTimeMs int64  `json:"wall_time_ms"`
 	MemoryKb   int64  `json:"memory_kb"`
 	Stdout     string `json:"stdout"`
 	Stderr     string `json:"stderr"`
-	Message    string `json:"message,optional"`
-	OomKilled  bool   `json:"oom_killed,optional"`
+	Message    string `json:"message"`
+	OomKilled  bool   `json:"oom_killed"`
 }
 
 type FileContent struct {
@@ -77,17 +77,26 @@ type RunReq struct {
 }
 
 type RunResp struct {
+	Status  string       `json:"status"`
+	Message string       `json:"message"`
+	Steps   []StepResult `json:"steps"`
+}
+
+type StepResult struct {
+	Index      int          `json:"index"`
+	Name       string       `json:"name"`
+	Cached     bool         `json:"cached"`
 	Status     string       `json:"status"`
 	ExitCode   int          `json:"exit_code"`
-	Signal     int          `json:"signal,optional"`
+	Signal     int          `json:"signal"`
 	TimeMs     int64        `json:"time_ms"`
-	WallTimeMs int64        `json:"wall_time_ms,optional"`
+	WallTimeMs int64        `json:"wall_time_ms"`
 	MemoryKb   int64        `json:"memory_kb"`
 	Stdout     string       `json:"stdout"`
 	Stderr     string       `json:"stderr"`
-	Message    string       `json:"message,optional"`
-	OomKilled  bool         `json:"oom_killed,optional"`
-	Cases      []CaseResult `json:"cases,optional"`
+	Message    string       `json:"message"`
+	OomKilled  bool         `json:"oom_killed"`
+	Cases      []ExecResult `json:"cases"`
 }
 
 type Step struct {

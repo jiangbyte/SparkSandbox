@@ -35,10 +35,12 @@ type envelope struct {
 	Data    json.RawMessage `json:"data"`
 }
 
-type caseResp struct {
+// execResp 与 StepResult 平铺计量字段同源（cases[] 元素）。
+type execResp struct {
 	Id         string `json:"id"`
 	Status     string `json:"status"`
 	ExitCode   int    `json:"exit_code"`
+	Signal     int    `json:"signal"`
 	TimeMs     int64  `json:"time_ms"`
 	WallTimeMs int64  `json:"wall_time_ms"`
 	MemoryKb   int64  `json:"memory_kb"`
@@ -48,9 +50,14 @@ type caseResp struct {
 	OomKilled  bool   `json:"oom_killed"`
 }
 
-type runResp struct {
+// stepResp 统一 StepResult JSON（任意 step 字段集一致）。
+type stepResp struct {
+	Index      int        `json:"index"`
+	Name       string     `json:"name"`
+	Cached     bool       `json:"cached"`
 	Status     string     `json:"status"`
 	ExitCode   int        `json:"exit_code"`
+	Signal     int        `json:"signal"`
 	TimeMs     int64      `json:"time_ms"`
 	WallTimeMs int64      `json:"wall_time_ms"`
 	MemoryKb   int64      `json:"memory_kb"`
@@ -58,7 +65,14 @@ type runResp struct {
 	Stderr     string     `json:"stderr"`
 	Message    string     `json:"message"`
 	OomKilled  bool       `json:"oom_killed"`
-	Cases      []caseResp `json:"cases"`
+	Cases      []execResp `json:"cases"`
+}
+
+// runResp 仅 status + message + steps（无顶层计量双写）。
+type runResp struct {
+	Status  string     `json:"status"`
+	Message string     `json:"message"`
+	Steps   []stepResp `json:"steps"`
 }
 
 func pickFreePort() (int, error) {
@@ -286,12 +300,12 @@ func TestHTTPLanguages(t *testing.T) {
 			}
 			res := httpRun(t, langHTTP(tc.lang, tc.code, lim))
 			if res.Status != "Accepted" {
-				t.Fatalf("status=%s stderr=%q msg=%q", res.Status, res.Stderr, res.Message)
+				t.Fatalf("status=%s stderr=%q msg=%q", res.Status, lastStderr(res), res.Message)
 			}
-			if !strings.Contains(res.Stdout, tc.want) {
-				t.Fatalf("stdout=%q want contains %q", res.Stdout, tc.want)
+			if !strings.Contains(lastStdout(res), tc.want) {
+				t.Fatalf("stdout=%q want contains %q", lastStdout(res), tc.want)
 			}
-			t.Logf("%s ok cpu=%d wall=%d mem=%d", tc.lang, res.TimeMs, res.WallTimeMs, res.MemoryKb)
+			t.Logf("%s ok cpu=%d wall=%d mem=%d", tc.lang, lastTimeMs(res), lastWallMs(res), lastMemKb(res))
 		})
 	}
 }
@@ -314,12 +328,12 @@ func TestHTTPSecuritySuite(t *testing.T) {
 		if res.Status == "Accepted" {
 			t.Fatal("memory bomb Accepted")
 		}
-		t.Logf("mem status=%s mem=%d oom=%v", res.Status, res.MemoryKb, res.OomKilled)
+		t.Logf("mem status=%s mem=%d oom=%v", res.Status, lastMemKb(res), lastOOM(res))
 	})
 	t.Run("output_ole", func(t *testing.T) {
 		res := httpRun(t, pyHTTP("print('A'*200000)\n", map[string]any{"cpu_ms": 2000, "clock_ms": 3000, "memory_kb": 65536, "output_kb": 1, "proc": 16}))
 		if res.Status != "OutputLimitExceeded" {
-			t.Fatalf("got %s len=%d", res.Status, len(res.Stdout))
+			t.Fatalf("got %s len=%d", res.Status, len(lastStdout(res)))
 		}
 	})
 	t.Run("network_denied", func(t *testing.T) {
@@ -329,8 +343,8 @@ try:
 except Exception as e:
  print('BLOCKED', type(e).__name__)
 `, map[string]any{"cpu_ms": 2000, "clock_ms": 3000, "memory_kb": 65536, "output_kb": 256, "proc": 16, "network": false}))
-		if strings.Contains(res.Stdout, "CONNECTED") {
-			t.Fatalf("network leak: %q", res.Stdout)
+		if strings.Contains(lastStdout(res), "CONNECTED") {
+			t.Fatalf("network leak: %q", lastStdout(res))
 		}
 	})
 	t.Run("fs_readonly", func(t *testing.T) {
@@ -340,8 +354,8 @@ except Exception as e:
 except Exception as e:
  print('RO', type(e).__name__)
 `, limitsOK()))
-		if strings.Contains(res.Stdout, "WRITTEN") {
-			t.Fatalf("/etc writable: %q", res.Stdout)
+		if strings.Contains(lastStdout(res), "WRITTEN") {
+			t.Fatalf("/etc writable: %q", lastStdout(res))
 		}
 	})
 
@@ -351,8 +365,8 @@ libc=ctypes.CDLL(None, use_errno=True)
 rc=libc.mount(b'tmpfs', b'/mnt', b'tmpfs', 0, None)
 print('rc', rc)
 `, limitsOK()))
-		if res.Status == "Accepted" && strings.Contains(res.Stdout, "rc 0") {
-			t.Fatalf("mount escape: %q", res.Stdout)
+		if res.Status == "Accepted" && strings.Contains(lastStdout(res), "rc 0") {
+			t.Fatalf("mount escape: %q", lastStdout(res))
 		}
 	})
 	t.Run("seccomp_ptrace", func(t *testing.T) {
@@ -361,8 +375,8 @@ libc=ctypes.CDLL(None, use_errno=True)
 rc=libc.ptrace(0,0,None,None)
 print('rc', rc, 'errno', ctypes.get_errno())
 `, limitsOK()))
-		if res.Status == "Accepted" && strings.Contains(res.Stdout, "rc 0") {
-			t.Fatalf("ptrace allowed: %s %q", res.Status, res.Stdout)
+		if res.Status == "Accepted" && strings.Contains(lastStdout(res), "rc 0") {
+			t.Fatalf("ptrace allowed: %s %q", res.Status, lastStdout(res))
 		}
 	})
 	t.Run("concurrency", func(t *testing.T) {
@@ -438,8 +452,8 @@ func TestGRPCLanguagesAndSecurity(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if res.Status != "Accepted" || !strings.Contains(res.Stdout, tc.want) {
-				t.Fatalf("status=%s out=%q err=%q msg=%q", res.Status, res.Stdout, res.Stderr, res.Message)
+			if res.Status != "Accepted" || !strings.Contains(pbStdout(res), tc.want) {
+				t.Fatalf("status=%s out=%q err=%q msg=%q", res.Status, pbStdout(res), pbStderr(res), res.Message)
 			}
 		})
 	}
@@ -469,7 +483,7 @@ func TestGRPCLanguagesAndSecurity(t *testing.T) {
 				t.Fatal(err)
 			}
 			if got.State == "done" {
-				if got.Result == nil || !strings.Contains(got.Result.Stdout, "99") {
+				if got.Result == nil || !strings.Contains(pbStdout(got.Result), "99") {
 					t.Fatalf("async result: %+v", got)
 				}
 				return

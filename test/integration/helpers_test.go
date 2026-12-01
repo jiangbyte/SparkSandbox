@@ -153,3 +153,37 @@ func langPB(lang, code string, lim map[string]any) *pb.RunRequest {
 		return pyPB(code, lim)
 	}
 }
+
+// lastStep 取 HTTP 响应流水线最后一步（通常为 run）。
+func lastStep(r runResp) stepResp {
+	if len(r.Steps) == 0 {
+		return stepResp{Cases: []execResp{}}
+	}
+	return r.Steps[len(r.Steps)-1]
+}
+
+func lastStdout(r runResp) string     { return lastStep(r).Stdout }
+func lastStderr(r runResp) string     { return lastStep(r).Stderr }
+func lastTimeMs(r runResp) int64      { return lastStep(r).TimeMs }
+func lastWallMs(r runResp) int64      { return lastStep(r).WallTimeMs }
+func lastMemKb(r runResp) int64       { return lastStep(r).MemoryKb }
+func lastOOM(r runResp) bool          { return lastStep(r).OomKilled }
+func lastCases(r runResp) []execResp  { return lastStep(r).Cases }
+func lastExitCode(r runResp) int      { return lastStep(r).ExitCode }
+
+// pbLastStep 取 gRPC RunResponse 最后一步。
+func pbLastStep(r *pb.RunResponse) *pb.StepResult {
+	if r == nil || len(r.Steps) == 0 {
+		return &pb.StepResult{}
+	}
+	return r.Steps[len(r.Steps)-1]
+}
+
+func pbStdout(r *pb.RunResponse) string { return pbLastStep(r).GetStdout() }
+func pbStderr(r *pb.RunResponse) string { return pbLastStep(r).GetStderr() }
+func pbExitCode(r *pb.RunResponse) int32 {
+	return pbLastStep(r).GetExitCode()
+}
+func pbCases(r *pb.RunResponse) []*pb.ExecResult {
+	return pbLastStep(r).GetCases()
+}

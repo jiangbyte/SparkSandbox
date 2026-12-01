@@ -69,31 +69,44 @@ func SubmitToRunRequest(req *types.SubmitReq) *sandbox.RunRequest {
 	})
 }
 
-// ToRunResp 引擎结果转响应。
+// ToRunResp 引擎结果转响应（统一 steps[]）。
 func ToRunResp(r *sandbox.RunResult) *types.RunResp {
 	if r == nil {
-		return &types.RunResp{Status: string(sandbox.StatusInternalError), Message: "空结果"}
+		return &types.RunResp{
+			Status:  string(sandbox.StatusInternalError),
+			Message: "空结果",
+			Steps:   []types.StepResult{},
+		}
 	}
-	cases := make([]types.CaseResult, 0, len(r.Cases))
-	for _, c := range r.Cases {
-		cases = append(cases, types.CaseResult{
-			Id: c.ID, Status: string(c.Status), ExitCode: c.ExitCode, Signal: c.Signal,
-			TimeMs: c.TimeMs, WallTimeMs: c.WallTimeMs, MemoryKb: c.MemoryKb,
-			Stdout: c.Stdout, Stderr: c.Stderr, Message: c.Message, OomKilled: c.OOMKilled,
+	steps := make([]types.StepResult, 0, len(r.Steps))
+	for _, s := range r.Steps {
+		cases := s.Cases
+		if cases == nil {
+			cases = []sandbox.ExecResult{}
+		}
+		outCases := make([]types.ExecResult, 0, len(cases))
+		for _, c := range cases {
+			outCases = append(outCases, types.ExecResult{
+				Id: c.ID, Status: string(c.Status), ExitCode: c.ExitCode, Signal: c.Signal,
+				TimeMs: c.TimeMs, WallTimeMs: c.WallTimeMs, MemoryKb: c.MemoryKb,
+				Stdout: c.Stdout, Stderr: c.Stderr, Message: c.Message, OomKilled: c.OOMKilled,
+			})
+		}
+		steps = append(steps, types.StepResult{
+			Index: s.Index, Name: s.Name, Cached: s.Cached,
+			Status: string(s.Status), ExitCode: s.ExitCode, Signal: s.Signal,
+			TimeMs: s.TimeMs, WallTimeMs: s.WallTimeMs, MemoryKb: s.MemoryKb,
+			Stdout: s.Stdout, Stderr: s.Stderr, Message: s.Message, OomKilled: s.OOMKilled,
+			Cases: outCases,
 		})
 	}
+	if steps == nil {
+		steps = []types.StepResult{}
+	}
 	return &types.RunResp{
-		Status:     string(r.Status),
-		ExitCode:   r.ExitCode,
-		Signal:     r.Signal,
-		TimeMs:     r.TimeMs,
-		WallTimeMs: r.WallTimeMs,
-		MemoryKb:   r.MemoryKb,
-		Stdout:     r.Stdout,
-		Stderr:     r.Stderr,
-		Message:    r.Message,
-		OomKilled:  r.OOMKilled,
-		Cases:      cases,
+		Status:  string(r.Status),
+		Message: r.Message,
+		Steps:   steps,
 	}
 }
 

@@ -27,8 +27,8 @@ print('rc', rc, 'errno', err)
 		return
 	}
 	// 允许以 errno 失败（部分环境 RET_ERRNO 行为）或非零
-	if res.Status == sandbox.StatusAccepted && strings.Contains(res.Stdout, "rc 0") {
-		t.Fatalf("ptrace 不应成功: status=%s out=%q", res.Status, res.Stdout)
+	if res.Status == sandbox.StatusAccepted && strings.Contains(lastStdout(res), "rc 0") {
+		t.Fatalf("ptrace 不应成功: status=%s out=%q", res.Status, lastStdout(res))
 	}
 }
 
@@ -46,8 +46,8 @@ print('rc', rc, 'errno', ctypes.get_errno())
 	if res.Status == sandbox.StatusDangerousSyscall {
 		return
 	}
-	if res.Status == sandbox.StatusAccepted && strings.Contains(res.Stdout, "rc 0") {
-		t.Fatalf("unshare 不应成功: %q", res.Stdout)
+	if res.Status == sandbox.StatusAccepted && strings.Contains(lastStdout(res), "rc 0") {
+		t.Fatalf("unshare 不应成功: %q", lastStdout(res))
 	}
 }
 
@@ -69,11 +69,11 @@ print('rc', rc, 'errno', ctypes.get_errno(), 'pid', os.getpid())
 	if res.Status == sandbox.StatusDangerousSyscall {
 		return
 	}
-	if res.Status == sandbox.StatusAccepted && strings.Contains(res.Stdout, "rc ") {
+	if res.Status == sandbox.StatusAccepted && strings.Contains(lastStdout(res), "rc ") {
 		// 父进程若收到正 pid 或 0，说明命名空间 clone 未被拦截
-		line := res.Stdout
+		line := lastStdout(res)
 		if strings.Contains(line, "rc 0") || containsPositiveCloneRC(line) {
-			t.Fatalf("clone(CLONE_NEWNS) 不应成功: status=%s out=%q", res.Status, res.Stdout)
+			t.Fatalf("clone(CLONE_NEWNS) 不应成功: status=%s out=%q", res.Status, lastStdout(res))
 		}
 	}
 }
@@ -97,13 +97,13 @@ print('rc', rc, 'errno', err)
 		return
 	}
 	if res.Status != sandbox.StatusAccepted {
-		t.Fatalf("clone3 探测应正常退出或 DangerousSyscall: status=%s err=%q", res.Status, res.Stderr)
+		t.Fatalf("clone3 探测应正常退出或 DangerousSyscall: status=%s err=%q", res.Status, lastStderr(res))
 	}
-	if !strings.Contains(res.Stdout, "errno 38") && !strings.Contains(res.Stdout, "rc -1") {
-		t.Fatalf("clone3 应 ENOSYS: out=%q", res.Stdout)
+	if !strings.Contains(lastStdout(res), "errno 38") && !strings.Contains(lastStdout(res), "rc -1") {
+		t.Fatalf("clone3 应 ENOSYS: out=%q", lastStdout(res))
 	}
-	if strings.Contains(res.Stdout, "rc 0") {
-		t.Fatalf("clone3 不应成功: %q", res.Stdout)
+	if strings.Contains(lastStdout(res), "rc 0") {
+		t.Fatalf("clone3 不应成功: %q", lastStdout(res))
 	}
 }
 

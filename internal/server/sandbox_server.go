@@ -136,28 +136,34 @@ func fromPBRun(in *pb.RunRequest) *sandbox.RunRequest {
 
 func toPBRun(r *sandbox.RunResult) *pb.RunResponse {
 	if r == nil {
-		return &pb.RunResponse{Status: string(sandbox.StatusInternalError), Message: "空结果"}
+		return &pb.RunResponse{
+			Status:  string(sandbox.StatusInternalError),
+			Message: "空结果",
+			Steps:   []*pb.StepResult{},
+		}
 	}
-	cases := make([]*pb.CaseResult, 0, len(r.Cases))
-	for _, c := range r.Cases {
-		cases = append(cases, &pb.CaseResult{
-			Id: c.ID, Status: string(c.Status), ExitCode: int32(c.ExitCode), Signal: int32(c.Signal),
-			TimeMs: c.TimeMs, WallTimeMs: c.WallTimeMs, MemoryKb: c.MemoryKb,
-			Stdout: c.Stdout, Stderr: c.Stderr, Message: c.Message, OomKilled: c.OOMKilled,
+	steps := make([]*pb.StepResult, 0, len(r.Steps))
+	for _, s := range r.Steps {
+		cases := make([]*pb.ExecResult, 0, len(s.Cases))
+		for _, c := range s.Cases {
+			cases = append(cases, &pb.ExecResult{
+				Id: c.ID, Status: string(c.Status), ExitCode: int32(c.ExitCode), Signal: int32(c.Signal),
+				TimeMs: c.TimeMs, WallTimeMs: c.WallTimeMs, MemoryKb: c.MemoryKb,
+				Stdout: c.Stdout, Stderr: c.Stderr, Message: c.Message, OomKilled: c.OOMKilled,
+			})
+		}
+		steps = append(steps, &pb.StepResult{
+			Index: int32(s.Index), Name: s.Name, Cached: s.Cached,
+			Status: string(s.Status), ExitCode: int32(s.ExitCode), Signal: int32(s.Signal),
+			TimeMs: s.TimeMs, WallTimeMs: s.WallTimeMs, MemoryKb: s.MemoryKb,
+			Stdout: s.Stdout, Stderr: s.Stderr, Message: s.Message, OomKilled: s.OOMKilled,
+			Cases: cases,
 		})
 	}
 	return &pb.RunResponse{
-		Status:     string(r.Status),
-		ExitCode:   int32(r.ExitCode),
-		Signal:     int32(r.Signal),
-		TimeMs:     r.TimeMs,
-		WallTimeMs: r.WallTimeMs,
-		MemoryKb:   r.MemoryKb,
-		Stdout:     r.Stdout,
-		Stderr:     r.Stderr,
-		Message:    r.Message,
-		OomKilled:  r.OOMKilled,
-		Cases:      cases,
+		Status:  string(r.Status),
+		Message: r.Message,
+		Steps:   steps,
 	}
 }
 

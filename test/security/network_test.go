@@ -27,15 +27,15 @@ except Exception as e:
     sys.exit(0)
 `
 	res := runPython(t, eng, code, lim)
-	if strings.Contains(res.Stdout, "CONNECTED") {
-		t.Fatalf("禁网失败，仍能连接外网: %q", res.Stdout)
+	if strings.Contains(lastStdout(res), "CONNECTED") {
+		t.Fatalf("禁网失败，仍能连接外网: %q", lastStdout(res))
 	}
 	if res.Status != sandbox.StatusAccepted && res.Status != sandbox.StatusNonZeroExit {
 		// 连接失败退出 0 时 Accepted；也可能非零
-		t.Logf("status=%s out=%q err=%q", res.Status, res.Stdout, res.Stderr)
+		t.Logf("status=%s out=%q err=%q", res.Status, lastStdout(res), lastStderr(res))
 	}
-	if !strings.Contains(res.Stdout, "BLOCKED") && res.Status == sandbox.StatusAccepted {
-		t.Fatalf("期望 BLOCKED，得到 %q", res.Stdout)
+	if !strings.Contains(lastStdout(res), "BLOCKED") && res.Status == sandbox.StatusAccepted {
+		t.Fatalf("期望 BLOCKED，得到 %q", lastStdout(res))
 	}
 }
 
@@ -55,7 +55,7 @@ except Exception as e:
     print("BLOCKED", type(e).__name__)
 `
 	res := runPython(t, eng, code, lim)
-	if strings.Contains(res.Stdout, "CONNECTED") {
-		t.Fatalf("禁网命名空间仍可连宿主机回环: %q", res.Stdout)
+	if strings.Contains(lastStdout(res), "CONNECTED") {
+		t.Fatalf("禁网命名空间仍可连宿主机回环: %q", lastStdout(res))
 	}
 }

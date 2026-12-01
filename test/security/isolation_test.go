@@ -44,17 +44,17 @@ else:
 	wg.Wait()
 
 	if res.Status != sandbox.StatusAccepted {
-		t.Fatalf("status=%s err=%q", res.Status, res.Stderr)
+		t.Fatalf("status=%s err=%q", res.Status, lastStderr(res))
 	}
-	if strings.Contains(res.Stdout, "job-") {
-		t.Fatalf("不应看到兄弟 job 目录: %q", res.Stdout)
+	if strings.Contains(lastStdout(res), "job-") {
+		t.Fatalf("不应看到兄弟 job 目录: %q", lastStdout(res))
 	}
 	// 挂载点绝对路径对外已脱敏；root 被 tmpfs 盖住后枚举为空
-	if !strings.Contains(res.Stdout, "cwd <workdir>") {
-		t.Fatalf("cwd 应脱敏为 <workdir>: %q", res.Stdout)
+	if !strings.Contains(lastStdout(res), "cwd <workdir>") {
+		t.Fatalf("cwd 应脱敏为 <workdir>: %q", lastStdout(res))
 	}
-	if !strings.Contains(res.Stdout, "root_names") && !strings.Contains(res.Stdout, "root_hidden") {
-		t.Fatalf("应探测工作根: %q", res.Stdout)
+	if !strings.Contains(lastStdout(res), "root_names") && !strings.Contains(lastStdout(res), "root_hidden") {
+		t.Fatalf("应探测工作根: %q", lastStdout(res))
 	}
 }
 
@@ -70,13 +70,13 @@ sys.stderr.write('/var/tmp/light-sandbox-sec.ws/secret.py\n')
 `
 	res := runPython(t, eng, code, baseLimits())
 	if res.Status != sandbox.StatusAccepted {
-		t.Fatalf("status=%s err=%q", res.Status, res.Stderr)
+		t.Fatalf("status=%s err=%q", res.Status, lastStderr(res))
 	}
-	if strings.Contains(res.Stderr, "/var/tmp/light-sandbox-sec") {
-		t.Fatalf("工作根/挂载点路径应脱敏: err=%q", res.Stderr)
+	if strings.Contains(lastStderr(res), "/var/tmp/light-sandbox-sec") {
+		t.Fatalf("工作根/挂载点路径应脱敏: err=%q", lastStderr(res))
 	}
-	if !strings.Contains(res.Stderr, "<workroot>") && !strings.Contains(res.Stderr, "<workdir>") {
-		t.Fatalf("应出现路径占位符: err=%q", res.Stderr)
+	if !strings.Contains(lastStderr(res), "<workroot>") && !strings.Contains(lastStderr(res), "<workdir>") {
+		t.Fatalf("应出现路径占位符: err=%q", lastStderr(res))
 	}
 }
 
@@ -104,16 +104,16 @@ except Exception as e:
 `
 	res := runPython(t, eng, code, baseLimits())
 	if res.Status != sandbox.StatusAccepted {
-		t.Fatalf("status=%s err=%q", res.Status, res.Stderr)
+		t.Fatalf("status=%s err=%q", res.Status, lastStderr(res))
 	}
-	if strings.Contains(res.Stdout, "WRITTEN") {
-		t.Fatalf("/home 应只读不可写: %q", res.Stdout)
+	if strings.Contains(lastStdout(res), "WRITTEN") {
+		t.Fatalf("/home 应只读不可写: %q", lastStdout(res))
 	}
-	if strings.Contains(res.Stdout, "leak ") && !strings.Contains(res.Stdout, "leak \n") && !strings.HasSuffix(strings.TrimSpace(res.Stdout), "leak") {
+	if strings.Contains(lastStdout(res), "leak ") && !strings.Contains(lastStdout(res), "leak \n") && !strings.HasSuffix(strings.TrimSpace(lastStdout(res)), "leak") {
 		// leak 行非空
-		for _, line := range strings.Split(res.Stdout, "\n") {
+		for _, line := range strings.Split(lastStdout(res), "\n") {
 			if strings.HasPrefix(line, "leak ") && strings.TrimSpace(line) != "leak" {
-				t.Fatalf("不应看到宿主机敏感家目录项: %q", res.Stdout)
+				t.Fatalf("不应看到宿主机敏感家目录项: %q", lastStdout(res))
 			}
 		}
 	}
@@ -141,9 +141,9 @@ for p in checks:
 `
 	res := runPython(t, eng, code, baseLimits())
 	if res.Status != sandbox.StatusAccepted {
-		t.Fatalf("status=%s err=%q", res.Status, res.Stderr)
+		t.Fatalf("status=%s err=%q", res.Status, lastStderr(res))
 	}
-	if strings.Contains(res.Stdout, "READ /proc/kcore") || strings.Contains(res.Stdout, "READ /root") {
-		t.Fatalf("敏感路径可读: %q", res.Stdout)
+	if strings.Contains(lastStdout(res), "READ /proc/kcore") || strings.Contains(lastStdout(res), "READ /root") {
+		t.Fatalf("敏感路径可读: %q", lastStdout(res))
 	}
 }

@@ -53,7 +53,7 @@ func TestDispatcherNotifyAllSigned(t *testing.T) {
 	}}, 8)
 	results := d.NotifyAll(context.Background(), CallbackPayload{
 		TaskID: "task-1", State: "done",
-		Result: &RunResult{Status: StatusAccepted, ExitCode: 0},
+		Result: &RunResult{Status: StatusAccepted, Steps: []StepResult{}},
 	})
 	if len(results) != 1 || results[0].Err != nil {
 		t.Fatalf("%+v", results)
@@ -183,7 +183,13 @@ func TestCallbackRetryThenOK(t *testing.T) {
 type stubExec struct{}
 
 func (stubExec) Run(context.Context, *RunRequest) (*RunResult, error) {
-	return &RunResult{Status: StatusAccepted, ExitCode: 0, Stdout: "ok"}, nil
+	return &RunResult{
+		Status: StatusAccepted,
+		Steps: []StepResult{{
+			Index: 0, Name: "run", Status: StatusAccepted, Stdout: "ok",
+			Cases: []ExecResult{{ID: "1", Status: StatusAccepted, Stdout: "ok"}},
+		}},
+	}, nil
 }
 func (stubExec) Health() HealthInfo { return HealthInfo{OK: true} }
 

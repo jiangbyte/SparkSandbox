@@ -54,34 +54,44 @@ type RunRequest struct {
 	Limits      Limits        `json:"limits"`
 }
 
-// CaseResult 单个测试点的运行结果。
-type CaseResult struct {
-	ID         string `json:"id,omitempty"`
+// ExecResult 单次执行单元计量（step 平铺字段与 cases[] 元素同源）。
+type ExecResult struct {
+	ID         string `json:"id"`
 	Status     Status `json:"status"`
 	ExitCode   int    `json:"exit_code"`
-	Signal     int    `json:"signal,omitempty"`
+	Signal     int    `json:"signal"`
 	TimeMs     int64  `json:"time_ms"`
 	WallTimeMs int64  `json:"wall_time_ms"`
 	MemoryKb   int64  `json:"memory_kb"`
 	Stdout     string `json:"stdout"`
 	Stderr     string `json:"stderr"`
-	Message    string `json:"message,omitempty"`
-	OOMKilled  bool   `json:"oom_killed,omitempty"`
+	Message    string `json:"message"`
+	OOMKilled  bool   `json:"oom_killed"`
 }
 
-// RunResult 一次执行结果（多测时 Cases 有值，顶层为汇总）。
-type RunResult struct {
+// StepResult 流水线一步；字段集固定，业务可用同一结构解析任意 step。
+type StepResult struct {
+	Index      int          `json:"index"`
+	Name       string       `json:"name"`
+	Cached     bool         `json:"cached"`
 	Status     Status       `json:"status"`
 	ExitCode   int          `json:"exit_code"`
-	Signal     int          `json:"signal,omitempty"`
-	TimeMs     int64        `json:"time_ms"`      // 多测：各点 CPU 峰值
-	WallTimeMs int64        `json:"wall_time_ms"` // 多测：各点墙钟之和
-	MemoryKb   int64        `json:"memory_kb"`    // 多测：各点内存峰值
+	Signal     int          `json:"signal"`
+	TimeMs     int64        `json:"time_ms"`
+	WallTimeMs int64        `json:"wall_time_ms"`
+	MemoryKb   int64        `json:"memory_kb"`
 	Stdout     string       `json:"stdout"`
 	Stderr     string       `json:"stderr"`
-	Message    string       `json:"message,omitempty"`
-	OOMKilled  bool         `json:"oom_killed,omitempty"`
-	Cases      []CaseResult `json:"cases,omitempty"`
+	Message    string       `json:"message"`
+	OOMKilled  bool         `json:"oom_killed"`
+	Cases      []ExecResult `json:"cases"` // 永远非 null；编译步为空，运行步至少 1 条
+}
+
+// RunResult 一次请求的流水线结论；计量只在 steps[]。
+type RunResult struct {
+	Status  Status       `json:"status"`
+	Message string       `json:"message"`
+	Steps   []StepResult `json:"steps"`
 }
 
 // MaxTestCases 单次请求最多测试点数，防止滥用。

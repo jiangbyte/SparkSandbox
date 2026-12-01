@@ -22,16 +22,16 @@ for _ in range(t):
 		body["stdin"] = "3\n1 2\n10 20\n100 1\n"
 		res := httpRun(t, body)
 		if res.Status != "Accepted" {
-			t.Fatalf("status=%s err=%q", res.Status, res.Stderr)
+			t.Fatalf("status=%s err=%q", res.Status, lastStderr(res))
 		}
-		got := strings.Fields(res.Stdout)
+		got := strings.Fields(lastStdout(res))
 		want := []string{"3", "30", "101"}
 		if len(got) != len(want) {
-			t.Fatalf("stdout=%q want %v", res.Stdout, want)
+			t.Fatalf("stdout=%q want %v", lastStdout(res), want)
 		}
 		for i := range want {
 			if got[i] != want[i] {
-				t.Fatalf("stdout=%q want %v", res.Stdout, want)
+				t.Fatalf("stdout=%q want %v", lastStdout(res), want)
 			}
 		}
 	})
@@ -48,8 +48,8 @@ int main(){
 `, limitsOK())
 		body["stdin"] = "2\n7 8\n9 10\n"
 		res := httpRun(t, body)
-		if res.Status != "Accepted" || !strings.Contains(res.Stdout, "15") || !strings.Contains(res.Stdout, "19") {
-			t.Fatalf("status=%s out=%q err=%q", res.Status, res.Stdout, res.Stderr)
+		if res.Status != "Accepted" || !strings.Contains(lastStdout(res), "15") || !strings.Contains(lastStdout(res), "19") {
+			t.Fatalf("status=%s out=%q err=%q", res.Status, lastStdout(res), lastStderr(res))
 		}
 	})
 
@@ -70,8 +70,8 @@ print(sum(map(int, data[1:1+n])))
 `, limitsOK())
 		body["stdin"] = b.String()
 		res := httpRun(t, body)
-		if res.Status != "Accepted" || strings.TrimSpace(res.Stdout) != "1000" {
-			t.Fatalf("status=%s out=%q sum_expect=%d err=%q", res.Status, res.Stdout, sum, res.Stderr)
+		if res.Status != "Accepted" || strings.TrimSpace(lastStdout(res)) != "1000" {
+			t.Fatalf("status=%s out=%q sum_expect=%d err=%q", res.Status, lastStdout(res), sum, lastStderr(res))
 		}
 	})
 
@@ -91,8 +91,8 @@ print(open('problem.out').read().strip())
 `},
 		}
 		res := httpRun(t, body)
-		if res.Status != "Accepted" || strings.TrimSpace(res.Stdout) != "20" {
-			t.Fatalf("status=%s out=%q err=%q", res.Status, res.Stdout, res.Stderr)
+		if res.Status != "Accepted" || strings.TrimSpace(lastStdout(res)) != "20" {
+			t.Fatalf("status=%s out=%q err=%q", res.Status, lastStdout(res), lastStderr(res))
 		}
 	})
 
@@ -122,8 +122,8 @@ int main(){
 `},
 		}
 		res := httpRun(t, body)
-		if res.Status != "Accepted" || strings.TrimSpace(res.Stdout) != "-1" {
-			t.Fatalf("status=%s out=%q err=%q", res.Status, res.Stdout, res.Stderr)
+		if res.Status != "Accepted" || strings.TrimSpace(lastStdout(res)) != "-1" {
+			t.Fatalf("status=%s out=%q err=%q", res.Status, lastStdout(res), lastStderr(res))
 		}
 	})
 
@@ -143,16 +143,16 @@ out('done')
 		body["stdin"] = "3\nping\npong\nxyz\n"
 		res := httpRun(t, body)
 		if res.Status != "Accepted" {
-			t.Fatalf("status=%s err=%q", res.Status, res.Stderr)
+			t.Fatalf("status=%s err=%q", res.Status, lastStderr(res))
 		}
-		lines := strings.Split(strings.TrimSpace(res.Stdout), "\n")
+		lines := strings.Split(strings.TrimSpace(lastStdout(res)), "\n")
 		want := []string{"echo:ping", "echo:pong", "echo:xyz", "done"}
 		if len(lines) != len(want) {
-			t.Fatalf("out=%q", res.Stdout)
+			t.Fatalf("out=%q", lastStdout(res))
 		}
 		for i := range want {
 			if lines[i] != want[i] {
-				t.Fatalf("out=%q", res.Stdout)
+				t.Fatalf("out=%q", lastStdout(res))
 			}
 		}
 	})
@@ -177,10 +177,10 @@ print('!', ans, flush=True)
 		body["stdin"] = "no\nno\nyes\n"
 		res := httpRun(t, body)
 		if res.Status != "Accepted" {
-			t.Fatalf("status=%s err=%q", res.Status, res.Stderr)
+			t.Fatalf("status=%s err=%q", res.Status, lastStderr(res))
 		}
-		if !strings.Contains(res.Stdout, "! 3") {
-			t.Fatalf("stdout=%q", res.Stdout)
+		if !strings.Contains(lastStdout(res), "! 3") {
+			t.Fatalf("stdout=%q", lastStdout(res))
 		}
 	})
 
@@ -195,8 +195,8 @@ print('!', ans, flush=True)
 		body := pyHTTP("import sys\nprint('EOF' if sys.stdin.read()=='' else 'DATA')\n", limitsOK())
 		body["stdin"] = ""
 		res := httpRun(t, body)
-		if res.Status != "Accepted" || !strings.Contains(res.Stdout, "EOF") {
-			t.Fatalf("status=%s out=%q", res.Status, res.Stdout)
+		if res.Status != "Accepted" || !strings.Contains(lastStdout(res), "EOF") {
+			t.Fatalf("status=%s out=%q", res.Status, lastStdout(res))
 		}
 	})
 }
@@ -216,8 +216,8 @@ print(acc)
 `, limitsOK())
 		body["stdin"] = "10\n20\n30\nend\n"
 		res := httpRun(t, body)
-		if res.Status != "Accepted" || strings.TrimSpace(res.Stdout) != "60" {
-			t.Fatalf("status=%s out=%q", res.Status, res.Stdout)
+		if res.Status != "Accepted" || strings.TrimSpace(lastStdout(res)) != "60" {
+			t.Fatalf("status=%s out=%q", res.Status, lastStdout(res))
 		}
 	})
 
@@ -226,11 +226,11 @@ print(acc)
 		if res.Status != "Accepted" {
 			t.Fatalf("status=%s", res.Status)
 		}
-		if !strings.Contains(res.Stdout, "OUT") || strings.Contains(res.Stdout, "ERR") {
-			t.Fatalf("stdout 应仅含 OUT: %q", res.Stdout)
+		if !strings.Contains(lastStdout(res), "OUT") || strings.Contains(lastStdout(res), "ERR") {
+			t.Fatalf("stdout 应仅含 OUT: %q", lastStdout(res))
 		}
-		if !strings.Contains(res.Stderr, "ERR") {
-			t.Fatalf("stderr=%q", res.Stderr)
+		if !strings.Contains(lastStderr(res), "ERR") {
+			t.Fatalf("stderr=%q", lastStderr(res))
 		}
 	})
 
@@ -241,8 +241,8 @@ p=Path('artifact.json')
 p.write_text('{"ok":true,"n":42}')
 print(p.read_text())
 `, limitsOK()))
-		if res.Status != "Accepted" || !strings.Contains(res.Stdout, `"n":42`) {
-			t.Fatalf("status=%s out=%q err=%q", res.Status, res.Stdout, res.Stderr)
+		if res.Status != "Accepted" || !strings.Contains(lastStdout(res), `"n":42`) {
+			t.Fatalf("status=%s out=%q err=%q", res.Status, lastStdout(res), lastStderr(res))
 		}
 	})
 
@@ -261,11 +261,11 @@ public class Main {
 		body["stdin"] = "2\n1 1\n2 3\n"
 		res := httpRun(t, body)
 		if res.Status != "Accepted" {
-			t.Fatalf("status=%s err=%q", res.Status, res.Stderr)
+			t.Fatalf("status=%s err=%q", res.Status, lastStderr(res))
 		}
-		fields := strings.Fields(res.Stdout)
+		fields := strings.Fields(lastStdout(res))
 		if len(fields) < 2 || fields[0] != "2" || fields[1] != "5" {
-			t.Fatalf("stdout=%q", res.Stdout)
+			t.Fatalf("stdout=%q", lastStdout(res))
 		}
 	})
 
@@ -279,8 +279,8 @@ int main(){
 `, limitsOK())
 		body["stdin"] = "2\n4 5\n6 7\n"
 		res := httpRun(t, body)
-		if res.Status != "Accepted" || !strings.Contains(res.Stdout, "9") || !strings.Contains(res.Stdout, "13") {
-			t.Fatalf("status=%s out=%q err=%q", res.Status, res.Stdout, res.Stderr)
+		if res.Status != "Accepted" || !strings.Contains(lastStdout(res), "9") || !strings.Contains(lastStdout(res), "13") {
+			t.Fatalf("status=%s out=%q err=%q", res.Status, lastStdout(res), lastStderr(res))
 		}
 	})
 
