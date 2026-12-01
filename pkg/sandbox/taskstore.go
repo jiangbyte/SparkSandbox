@@ -40,10 +40,12 @@ type TaskStore struct {
 	tasks   map[string]*Task
 }
 
-// NewTaskStore 创建任务存储。
+const defaultTaskTTL = 7 * 24 * time.Hour
+
+// NewTaskStore 创建任务存储；ttl 为任务保留时长（从 UpdatedAt 起算，含终态），到期 GC。
 func NewTaskStore(exec Executor, ttl time.Duration, poster *CallbackPoster) *TaskStore {
 	if ttl <= 0 {
-		ttl = 10 * time.Minute
+		ttl = defaultTaskTTL
 	}
 	s := &TaskStore{
 		exec:   exec,

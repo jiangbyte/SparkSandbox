@@ -24,7 +24,7 @@ OJ 判题 · LLM 代码执行 · HTTP + gRPC 单二进制
 | --- | --- |
 | 强隔离 | user / mount / pid / ipc / uts / net namespace + cgroup v1/v2/hybrid + rlimit + seccomp |
 | 双协议 | HTTP `/api/v1/*` + gRPC `sandbox.Sandbox`，同一引擎 |
-| 同步 / 异步 | `POST /run` 同步；`POST /tasks` 轮询，可选终态 `callback_url` 推送 |
+| 同步 / 异步 | `POST /run` 同步；`POST /tasks` 轮询（默认保留 7 天可查），可选终态 `callback_url` 推送 |
 | 多语言 | 无语言硬编码；请求传 `files` + `steps`（镜像内置 gcc/g++/go） |
 | 多测点 | `test_cases` 编译一次、按点运行；`stop_on_fail` 可短路 |
 | 编译缓存 | 按语言/编译命令/源码哈希复用产物；默认 TTL 7 天，yaml 可配 |
@@ -299,7 +299,7 @@ curl -s localhost:8888/api/v1/run -H 'Content-Type: application/json' -d '{
 | `updated_at` | int64 | 更新时间 Unix 秒 |
 | `result` | object | 终态且成功执行时的运行结果，结构同 `POST /run` 的 `data` |
 
-状态机：`pending` → `running` → `done` \| `failed`。轮询与回调可并存。
+状态机：`pending` → `running` → `done` \| `failed`。轮询与回调可并存。终态任务默认保留 **7 天**（`Sandbox.TaskTTLSeconds`，默认 `604800`），到期后才 GC，期间 `GET /tasks/:id` 仍可查到结果。
 
 ### 异步回调（出站）
 
@@ -384,7 +384,7 @@ export SANDBOX_ACCESS_KEYS='demo:change-me,app2:secret2'
 
 | 段 | 关键项 |
 | --- | --- |
-| `Sandbox` | `PoolSize` / `MaxConcurrent` / `WorkDir` / `Seccomp` / `RequireCgroup` / `TaskTTLSeconds` / `CompileCache` / `DefaultLimits` |
+| `Sandbox` | `PoolSize` / `MaxConcurrent` / `WorkDir` / `Seccomp` / `RequireCgroup` / `TaskTTLSeconds`（默认 `604800`=7d）/ `CompileCache` / `DefaultLimits` |
 | `Sandbox.CompileCache` | `Enabled`（默认 true）/ `TTLSeconds`（默认 `604800`=7d）/ `MaxEntries`（默认 1024）/ `Dir`（空则 `WorkDir/compile-cache`） |
 | `Auth` | `Enabled` / `SkewSeconds` / `AccessKeys` / `NonceMax` |
 | `Callback` | `TimeoutMs` / `MaxRetries` / `RetryBackoffMs` / `AllowPrivateIP` / `SignSecret` / `AccessKeyId` |

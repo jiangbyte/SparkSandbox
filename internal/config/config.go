@@ -35,7 +35,7 @@ type SandboxConf struct {
 	Seccomp        bool              `json:",default=true"`
 	NetworkDefault bool              `json:",default=false"`
 	RequireCgroup  bool              `json:",default=true"`
-	TaskTTLSeconds int               `json:",default=600"`
+	TaskTTLSeconds int               `json:",default=604800"` // 默认 7 天，终态后仍可查询
 	CompileCache   CompileCacheConf  `json:",optional"`
 	DefaultLimits  LimitsConf        `json:",optional"`
 }

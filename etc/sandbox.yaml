@@ -30,7 +30,7 @@ Sandbox:
   Seccomp: true
   NetworkDefault: false
   RequireCgroup: true
-  TaskTTLSeconds: 600
+  TaskTTLSeconds: 604800   # 7 天；终态后仍可按 task_id 查询，到期再 GC
   CompileCache:
     Enabled: true
     TTLSeconds: 604800   # 7 天
