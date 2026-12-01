@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>light-sandbox demo</title>
   <style>
     :root {
@@ -18,6 +18,7 @@
       --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial,
         "Noto Sans", "PingFang SC", "Microsoft YaHei", sans-serif;
       --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+      --pad-x: 20px;
     }
 
     *, *::before, *::after {
@@ -28,27 +29,32 @@
     html, body {
       margin: 0;
       padding: 0;
-      height: 100%;
+      width: 100%;
+      max-width: 100%;
+      overflow-x: hidden;
       font-family: var(--font);
       font-size: 14px;
       color: var(--text);
       background: var(--bg-muted);
+      -webkit-text-size-adjust: 100%;
     }
 
     body {
       display: flex;
       flex-direction: column;
       min-height: 100vh;
+      min-height: 100dvh;
     }
 
     .header {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 16px;
-      padding: 12px 20px;
+      gap: 12px;
+      padding: 12px var(--pad-x);
       background: var(--bg);
       border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
     }
 
     .brand {
@@ -56,6 +62,8 @@
       font-weight: 600;
       color: var(--text);
       letter-spacing: -0.02em;
+      flex-shrink: 0;
+      white-space: nowrap;
     }
 
     .brand span {
@@ -69,6 +77,16 @@
       gap: 8px;
       color: var(--text-secondary);
       font-size: 13px;
+      min-width: 0;
+      flex: 1;
+      justify-content: flex-end;
+    }
+
+    #healthText {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
 
     .dot {
@@ -86,12 +104,10 @@
       display: grid;
       grid-template-columns: 1fr 1fr;
       gap: 16px;
-      padding: 16px 20px 20px;
+      padding: 16px var(--pad-x) 20px;
       min-height: 0;
-    }
-
-    @media (max-width: 900px) {
-      .main { grid-template-columns: 1fr; }
+      width: 100%;
+      align-content: start;
     }
 
     .panel {
@@ -99,7 +115,9 @@
       border: 1px solid var(--border);
       display: flex;
       flex-direction: column;
+      min-width: 0;
       min-height: 0;
+      overflow: hidden;
     }
 
     .panel-hd {
@@ -107,6 +125,7 @@
       border-bottom: 1px solid var(--border);
       font-weight: 600;
       background: var(--bg);
+      flex-shrink: 0;
     }
 
     .panel-bd {
@@ -116,12 +135,13 @@
       gap: 12px;
       flex: 1;
       min-height: 0;
+      min-width: 0;
     }
 
-    .row {
+    .toolbar {
       display: flex;
       flex-wrap: wrap;
-      gap: 12px;
+      gap: 10px 12px;
       align-items: flex-end;
     }
 
@@ -130,13 +150,27 @@
       flex-direction: column;
       gap: 4px;
       min-width: 0;
+      width: 100%;
     }
 
-    .field.grow { flex: 1; }
+    .field-lang {
+      width: auto;
+      min-width: 96px;
+    }
+
+    .field-stack {
+      flex: 1 1 auto;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      min-width: 0;
+    }
 
     label {
       font-size: 13px;
       color: var(--text-secondary);
+      flex-shrink: 0;
+      line-height: 1.4;
     }
 
     input[type="text"],
@@ -149,6 +183,7 @@
       border: 1px solid var(--border);
       background: var(--bg);
       outline: none;
+      max-width: 100%;
     }
 
     input[type="text"],
@@ -157,6 +192,7 @@
       height: 32px;
       padding: 0 11px;
       line-height: 30px;
+      width: 100%;
     }
 
     input:hover, select:hover, textarea:hover {
@@ -175,21 +211,28 @@
       line-height: 1.5;
       font-family: var(--mono);
       font-size: 13px;
+      min-width: 0;
     }
 
     #code {
       flex: 1;
-      min-height: 280px;
+      min-height: 240px;
+      height: 100%;
     }
 
     #stdin {
       min-height: 72px;
+      max-height: 160px;
     }
 
     .limits {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+      grid-template-columns: repeat(5, minmax(0, 1fr));
       gap: 10px;
+    }
+
+    .limits input {
+      min-width: 0;
     }
 
     button {
@@ -197,6 +240,7 @@
       padding: 0 15px;
       cursor: pointer;
       transition: all 0.15s;
+      flex-shrink: 0;
     }
 
     button:disabled {
@@ -224,19 +268,24 @@
       display: flex;
       gap: 8px;
       align-items: center;
+      flex-wrap: wrap;
     }
 
     .hint {
       color: var(--text-secondary);
       font-size: 12px;
+      line-height: 1.4;
+      flex: 1 1 180px;
+      min-width: 0;
     }
 
     .meta {
       display: flex;
       flex-wrap: wrap;
-      gap: 8px 16px;
+      gap: 8px 12px;
       font-size: 13px;
       color: var(--text-secondary);
+      flex-shrink: 0;
     }
 
     .meta strong {
@@ -252,6 +301,7 @@
       border: 1px solid var(--border);
       font-size: 12px;
       background: var(--bg-muted);
+      vertical-align: middle;
     }
 
     .status.ok {
@@ -274,17 +324,19 @@
 
     .out {
       flex: 1;
-      min-height: 120px;
+      min-height: 96px;
       margin: 0;
       padding: 10px 12px;
       background: var(--bg-muted);
       border: 1px solid var(--border);
       overflow: auto;
       white-space: pre-wrap;
+      overflow-wrap: anywhere;
       word-break: break-word;
       font-family: var(--mono);
       font-size: 13px;
       line-height: 1.5;
+      min-width: 0;
     }
 
     .out.err {
@@ -292,10 +344,121 @@
       background: #fff2f0;
     }
 
+    #message {
+      flex: 0 0 auto;
+      min-height: 64px;
+      max-height: 140px;
+    }
+
     .footer {
-      padding: 8px 20px 12px;
+      padding: 8px var(--pad-x) calc(12px + env(safe-area-inset-bottom, 0px));
       color: var(--text-secondary);
       font-size: 12px;
+      line-height: 1.5;
+      flex-shrink: 0;
+    }
+
+    /* 平板及以下：单列，避免双栏挤压重叠 */
+    @media (max-width: 900px) {
+      :root { --pad-x: 12px; }
+
+      .header {
+        flex-wrap: wrap;
+        align-items: flex-start;
+        gap: 8px;
+      }
+
+      .health {
+        flex: 1 1 100%;
+        justify-content: flex-start;
+      }
+
+      #healthText {
+        white-space: normal;
+        overflow: visible;
+        text-overflow: unset;
+      }
+
+      .main {
+        grid-template-columns: 1fr;
+        gap: 12px;
+        padding: 12px var(--pad-x) 16px;
+      }
+
+      .panel {
+        overflow: visible;
+      }
+
+      .panel-bd {
+        flex: none;
+      }
+
+      .field-stack {
+        flex: none;
+      }
+
+      #code {
+        flex: none;
+        height: auto;
+        min-height: 200px;
+        max-height: none;
+      }
+
+      .out {
+        flex: none;
+        min-height: 88px;
+        max-height: 220px;
+      }
+
+      .limits {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+
+      .hint {
+        flex: 1 1 100%;
+      }
+
+      .actions {
+        width: 100%;
+      }
+
+      .actions button {
+        flex: 1;
+      }
+
+      .field-lang {
+        width: 100%;
+        min-width: 0;
+      }
+    }
+
+    @media (max-width: 480px) {
+      .brand { font-size: 16px; }
+
+      .limits {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+
+      #code {
+        min-height: 180px;
+        font-size: 12px;
+      }
+
+      textarea, .out {
+        font-size: 12px;
+      }
+    }
+
+    /* 宽屏桌面：左右等高填满 */
+    @media (min-width: 901px) {
+      .main {
+        min-height: 0;
+      }
+
+      .panel {
+        min-height: calc(100vh - 120px);
+        min-height: calc(100dvh - 120px);
+      }
     }
   </style>
 </head>
@@ -313,8 +476,8 @@
     <section class="panel">
       <div class="panel-hd">编写与运行</div>
       <div class="panel-bd">
-        <div class="row">
-          <div class="field">
+        <div class="toolbar">
+          <div class="field field-lang">
             <label for="lang">语言</label>
             <select id="lang">
               <option value="c">C</option>
@@ -329,7 +492,7 @@
           <span class="hint">同步 POST /api/v1/run · limits 仅约束运行步 · demo 已关鉴权</span>
         </div>
 
-        <div class="field grow" style="flex:1;display:flex;flex-direction:column;min-height:0;">
+        <div class="field field-stack">
           <label for="code">源码</label>
           <textarea id="code" spellcheck="false"></textarea>
         </div>
@@ -374,11 +537,11 @@
           <span>wall_ms <strong id="wallMs">—</strong></span>
           <span>memory_kb <strong id="memKb">—</strong></span>
         </div>
-        <div class="field grow" style="flex:1;display:flex;flex-direction:column;min-height:0;">
+        <div class="field field-stack">
           <label>stdout</label>
           <pre class="out" id="stdout"></pre>
         </div>
-        <div class="field grow" style="flex:1;display:flex;flex-direction:column;min-height:0;">
+        <div class="field field-stack">
           <label>stderr</label>
           <pre class="out err" id="stderr"></pre>
         </div>
