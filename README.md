@@ -76,14 +76,16 @@ make check-cgroup   # 检查本机 cgroup 是否可用
 ```bash
 DEMO=registry.cn-beijing.aliyuncs.com/jiangbytecr/light-sandbox-demo:latest
 docker pull "$DEMO"
-docker run --rm --privileged --cgroupns=host -p 8080:8080 "$DEMO"
+docker run --rm --privileged --cgroupns=host \
+  -p 8080:8080 -p 8888:8888 -p 8889:8889 \
+  "$DEMO"
 ```
 
-浏览器打开 [http://127.0.0.1:8080](http://127.0.0.1:8080)，选择 C / C++ / Go 后点「运行」即可。demo 镜像**关闭鉴权**，仅用于演示；生产请用纯沙箱镜像并开启 `Auth`。
+浏览器打开 [http://127.0.0.1:8080](http://127.0.0.1:8080)，选择 C / C++ / Go 后点「运行」即可。也可直接调 HTTP `8888` / gRPC `8889`（与页面同源反代共用同一沙箱进程）。demo 镜像**关闭鉴权**，仅用于演示；生产请用纯沙箱镜像并开启 `Auth`。
 
 | 镜像 | 用途 | 端口 |
 | --- | --- | --- |
-| `light-sandbox-demo` | 页面 + API（nginx 同源反代） | `8080` |
+| `light-sandbox-demo` | 页面 + 沙箱 HTTP / gRPC | `8080` / `8888` / `8889` |
 | `light-sandbox` | 仅沙箱 API / gRPC | `8888` / `8889` |
 
 ## 快速开始
@@ -446,9 +448,9 @@ curl -s localhost:8888/api/v1/health
 
 | 端口 | 用途 |
 | --- | --- |
-| `8080` | demo 页面 + `/api`（仅 demo 镜像） |
-| `8888` | HTTP `/api/v1/*` |
-| `8889` | gRPC `sandbox.Sandbox` |
+| `8080` | demo 页面 + `/api` 反代（仅 demo 镜像） |
+| `8888` | HTTP `/api/v1/*`（demo / 纯沙箱均暴露） |
+| `8889` | gRPC `sandbox.Sandbox`（demo / 纯沙箱均暴露） |
 
 也可按版本拉取：`v0.2.2` · `v0.2.1` · `v0.2.0` 等（两镜像共用同一 tag）。
 
@@ -468,7 +470,9 @@ make docker-push IMAGE_TAG=v0.2.3
 本地跑 demo：
 
 ```bash
-docker run --rm --privileged --cgroupns=host -p 8080:8080 light-sandbox-demo:local
+docker run --rm --privileged --cgroupns=host \
+  -p 8080:8080 -p 8888:8888 -p 8889:8889 \
+  light-sandbox-demo:local
 ```
 
 跑安全 + e2e 测试镜像：

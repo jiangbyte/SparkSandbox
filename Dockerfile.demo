@@ -26,5 +26,6 @@ RUN ln -sf /etc/nginx/sites-available/light-sandbox-demo.conf /etc/nginx/sites-e
     && chmod +x /entrypoint-demo.sh \
     && mkdir -p /var/www/light-sandbox-demo
 
-EXPOSE 8080
+# 8080=页面+反代 /api；8888=沙箱 HTTP；8889=沙箱 gRPC
+EXPOSE 8080 8888 8889
 ENTRYPOINT ["/entrypoint-demo.sh"]
