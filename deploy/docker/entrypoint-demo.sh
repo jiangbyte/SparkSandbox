@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# demo 入口：后台启动沙箱，前台跑 nginx（8080 同源托管页面与 /api）
+# demo 入口：后台启动沙箱，前台跑 nginx（8880 同源托管页面与 /api）
 set -euo pipefail
 
 mkdir -p /var/tmp/light-sandbox /var/tmp/light-sandbox.ws
