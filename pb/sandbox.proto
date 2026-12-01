@@ -80,7 +80,6 @@ message SubmitRequest {
   Limits limits = 7;
   repeated TestCase test_cases = 8;
   bool stop_on_fail = 9;
-  string callback_url = 10;
 }
 
 message SubmitResponse {

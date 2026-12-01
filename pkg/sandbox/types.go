@@ -50,7 +50,6 @@ type RunRequest struct {
 	Stdin       string        `json:"stdin,omitempty"` // 无 test_cases 时作为唯一测点输入；两者同传以 test_cases 为准
 	TestCases   []TestCase    `json:"test_cases,omitempty"`
 	StopOnFail  bool          `json:"stop_on_fail,omitempty"`
-	CallbackURL string        `json:"callback_url,omitempty"` // 异步任务终态回调（仅 Submit 使用）
 	Env         []string      `json:"env,omitempty"`
 	Limits      Limits        `json:"limits"`
 }

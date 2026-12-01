@@ -103,10 +103,9 @@ type SubmitReq struct {
 	Artifacts   []string      `json:"artifacts,optional"`
 	Stdin       string        `json:"stdin,optional"`
 	TestCases   []TestCase    `json:"test_cases,optional"`
-	StopOnFail  bool          `json:"stop_on_fail,optional"`
-	CallbackUrl string        `json:"callback_url,optional"`
-	Env         []string      `json:"env,optional"`
-	Limits      Limits        `json:"limits,optional"`
+	StopOnFail bool          `json:"stop_on_fail,optional"`
+	Env        []string      `json:"env,optional"`
+	Limits     Limits        `json:"limits,optional"`
 }
 
 type SubmitResp struct {

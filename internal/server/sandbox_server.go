@@ -47,7 +47,6 @@ func (s *SandboxServer) Submit(_ context.Context, in *pb.SubmitRequest) (*pb.Sub
 		TestCases:  in.TestCases,
 		StopOnFail: in.StopOnFail,
 	})
-	req.CallbackURL = in.CallbackUrl
 	t, err := s.svcCtx.TaskStore.Submit(req)
 	if err != nil {
 		return nil, mapGRPCErr(err)
@@ -132,7 +131,7 @@ func fromPBRun(in *pb.RunRequest) *sandbox.RunRequest {
 		StopOnFail: in.StopOnFail,
 		Env:        in.Env,
 		Limits:     lim,
-	}, "")
+	})
 }
 
 func toPBRun(r *sandbox.RunResult) *pb.RunResponse {

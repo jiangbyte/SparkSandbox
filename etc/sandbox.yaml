@@ -45,20 +45,31 @@ Sandbox:
     Proc: 64
     FileSizeKb: 49152
 
+# 入站：业务 → 沙箱（默认开启；生产必须配 AccessKeys）
 Auth:
-  Enabled: false
+  Enabled: true
   SkewSeconds: 300
   AccessKeys:
     - Id: demo
       Secret: "change-me"
 
-Callback:
-  TimeoutMs: 3000
-  MaxRetries: 3
-  RetryBackoffMs: 500
-  AllowPrivateIP: false
-  SignSecret: ""
-  AccessKeyId: demo
+# 出站：沙箱 → 业务（可配多个；终态并行扇出，各自独立重试/密钥）
+# 空列表或不配 = 不回调；每项 URL 非空时必须配 SignSecret
+Callbacks: []
+# 示例：
+# Callbacks:
+#   - Name: primary
+#     URL: "https://biz.example/sandbox/hook"
+#     AccessKeyId: sandbox-out
+#     SignSecret: "outbound-secret"
+#     TimeoutMs: 3000
+#     MaxRetries: 3
+#     RetryBackoffMs: 500
+#     AllowPrivateIP: false
+#   - Name: audit
+#     URL: "https://audit.example/hook"
+#     AccessKeyId: sandbox-audit
+#     SignSecret: "audit-secret"
 
 Log:
   ServiceName: light-sandbox

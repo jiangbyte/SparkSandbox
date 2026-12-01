@@ -16,9 +16,9 @@ type Config struct {
 	RpcServerConf zrpc.RpcServerConf `json:",optional"`
 	Http          Toggle             `json:",optional"`
 	Grpc          Toggle             `json:",optional"`
-	Sandbox       SandboxConf
-	Auth          AuthConf
-	Callback      CallbackConf `json:",optional"`
+	Sandbox   SandboxConf
+	Auth      AuthConf
+	Callbacks []CallbackConf `json:",optional"` // 多出站目标；空则不回调
 }
 
 // Toggle 协议开关。
@@ -65,22 +65,24 @@ type AccessKeyConf struct {
 	Secret string `json:",optional"`
 }
 
-// AuthConf 类微信签名鉴权（禁止 Bearer）。
+// AuthConf 类微信签名鉴权（禁止 Bearer）；生产默认开启。
 type AuthConf struct {
-	Enabled     bool            `json:",default=false"`
+	Enabled     bool            `json:",default=true"`
 	SkewSeconds int             `json:",default=300"`
 	AccessKeys  []AccessKeyConf `json:",optional"`
 	NonceMax    int             `json:",default=100000"`
 }
 
-// CallbackConf 异步任务完成回调。
+// CallbackConf 单个出站回调目标（URL 仅 yaml；与入站同一套 HMAC，密钥可按目标独立）。
 type CallbackConf struct {
+	Name           string `json:",optional"` // 日志名，可空
+	URL            string `json:",optional"` // 空则跳过该项
 	TimeoutMs      int    `json:",default=3000"`
 	MaxRetries     int    `json:",default=3"`
 	RetryBackoffMs int    `json:",default=500"`
 	AllowPrivateIP bool   `json:",default=false"`
-	SignSecret     string `json:",optional"`
-	AccessKeyId    string `json:",optional"` // 回调签名使用的 access_key id
+	SignSecret     string `json:",optional"` // URL 非空时必填
+	AccessKeyId    string `json:",optional"` // 出站 X-Access-Key，可空默认 sandbox
 }
 
 // Validate 启动校验。
@@ -97,8 +99,17 @@ func (c *Config) Validate() error {
 	if c.Auth.SkewSeconds < 0 {
 		return fmt.Errorf("Auth.SkewSeconds 非法")
 	}
-	if c.Callback.MaxRetries < 0 || c.Callback.TimeoutMs < 0 || c.Callback.RetryBackoffMs < 0 {
-		return fmt.Errorf("Callback 重试/超时参数非法")
+	for i, cb := range c.Callbacks {
+		name := strings.TrimSpace(cb.Name)
+		if name == "" {
+			name = fmt.Sprintf("#%d", i)
+		}
+		if cb.MaxRetries < 0 || cb.TimeoutMs < 0 || cb.RetryBackoffMs < 0 {
+			return fmt.Errorf("Callbacks[%s] 重试/超时参数非法", name)
+		}
+		if strings.TrimSpace(cb.URL) != "" && strings.TrimSpace(cb.SignSecret) == "" {
+			return fmt.Errorf("Callbacks[%s].URL 非空时必须配置 SignSecret", name)
+		}
 	}
 	if c.MaxBytes < 0 {
 		return fmt.Errorf("MaxBytes 非法")

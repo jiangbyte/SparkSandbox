@@ -56,7 +56,15 @@ func TestAuthAndCallbackE2E(t *testing.T) {
 	httpPort := freePort(t)
 	grpcPort := freePort(t)
 	promPort := freePort(t)
-	workDir := t.TempDir()
+	workDir := filepath.Join(os.TempDir(), fmt.Sprintf("ls-auth-%d", time.Now().UnixNano()))
+	if err := os.MkdirAll(workDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = exec.Command("chmod", "-R", "u+rwx", workDir).Run()
+		_ = os.RemoveAll(workDir)
+		_ = os.RemoveAll(workDir + ".ws")
+	}()
 
 	var cbHits atomic.Int32
 	var cbOK atomic.Bool
@@ -68,8 +76,8 @@ func TestAuthAndCallbackE2E(t *testing.T) {
 		ts := r.Header.Get("X-Timestamp")
 		nonce := r.Header.Get("X-Nonce")
 		sign := r.Header.Get("X-Sign")
-		expect := auth.Sign("change-me", auth.BuildCanonical(ak, ts, nonce, auth.BodySHA256Hex(raw)))
-		if sign == expect && r.Header.Get("Idempotency-Key") != "" {
+		expect := auth.Sign("out-secret", auth.BuildCanonical(ak, ts, nonce, auth.BodySHA256Hex(raw)))
+		if sign == expect && ak == "sandbox-out" && r.Header.Get("Idempotency-Key") != "" {
 			cbOK.Store(true)
 		}
 		cbHits.Add(1)
@@ -116,18 +124,20 @@ Auth:
   AccessKeys:
     - Id: demo
       Secret: "change-me"
-Callback:
-  TimeoutMs: 2000
-  MaxRetries: 2
-  RetryBackoffMs: 50
-  AllowPrivateIP: true
-  SignSecret: "change-me"
-  AccessKeyId: demo
+Callbacks:
+  - Name: primary
+    URL: %s
+    TimeoutMs: 2000
+    MaxRetries: 2
+    RetryBackoffMs: 50
+    AllowPrivateIP: true
+    SignSecret: "out-secret"
+    AccessKeyId: sandbox-out
 Log:
   ServiceName: auth-test
   Mode: console
   Level: error
-`, httpPort, grpcPort, promPort, workDir)
+`, httpPort, grpcPort, promPort, workDir, callbackURL)
 
 	cfgPath := filepath.Join(t.TempDir(), "sandbox.yaml")
 	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
@@ -213,9 +223,8 @@ Log:
 		t.Fatalf("signed run: %s", raw)
 	}
 
-	// Submit + callback
+	// Submit + yaml 回调（请求不再带 callback_url）
 	submitMap := pyHTTP("print(42)", map[string]any{"cpu_ms": 2000, "clock_ms": 5000, "memory_kb": 65536})
-	submitMap["callback_url"] = callbackURL
 	submitBody, _ := json.Marshal(submitMap)
 	ts, sign = signReq("demo", "change-me", submitBody, "nonce-e2e-sub-0001")
 	req, _ = http.NewRequest(http.MethodPost, base+"/api/v1/tasks", bytes.NewReader(submitBody))

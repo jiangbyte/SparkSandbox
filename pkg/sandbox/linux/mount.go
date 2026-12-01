@@ -246,9 +246,10 @@ func maskProcEscapePaths(workMount string) {
 	emptyDir := filepath.Join(base, "dir")
 	emptyFile := filepath.Join(base, "file")
 	_ = os.MkdirAll(emptyDir, 0o555)
-	if f, err := os.OpenFile(emptyFile, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o000); err == nil {
+	// 0400：不可写即可；000 会导致宿主机清理作业目录时 RemoveAll 失败
+	if f, err := os.OpenFile(emptyFile, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o400); err == nil {
 		_ = f.Close()
-		_ = os.Chmod(emptyFile, 0o000)
+		_ = os.Chmod(emptyFile, 0o400)
 	}
 
 	// 2. 仅遮盖「非自身 pid」目录下的可挂载项（fork 出的子进程若可见，阻断 fd/ns 穿越）

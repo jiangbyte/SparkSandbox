@@ -24,11 +24,11 @@ OJ 判题 · LLM 代码执行 · HTTP + gRPC 单二进制
 | --- | --- |
 | 强隔离 | user / mount / pid / ipc / uts / net namespace + cgroup v1/v2/hybrid + rlimit + seccomp |
 | 双协议 | HTTP `/api/v1/*` + gRPC `sandbox.Sandbox`，同一引擎 |
-| 同步 / 异步 | `POST /run` 同步；`POST /tasks` 轮询（默认保留 7 天可查），可选终态 `callback_url` 推送 |
+| 同步 / 异步 | `POST /run` 同步；`POST /tasks` 轮询（默认保留 7 天可查）；终态按 yaml `Callbacks` 并行推送 |
 | 多语言 | 无语言硬编码；请求传 `files` + `steps`（镜像内置 gcc/g++/go） |
 | 多测点 | `test_cases` 编译一次、按点运行；`stop_on_fail` 可短路 |
 | 编译缓存 | 按语言/编译命令/源码哈希复用产物；默认 TTL 7 天，yaml 可配 |
-| 签名鉴权 | 类微信 HMAC（header / body / query）；密钥不出站；禁 Bearer |
+| 签名鉴权 | 出入站统一类微信 HMAC；入站 `Auth.AccessKeys`，出站 `Callback` 独立密钥；禁 Bearer |
 | 可观测 | Prometheus 指标；统一 JSON 包络；请求体上限 / 超时可配 |
 
 ## 技术选型
@@ -267,11 +267,7 @@ curl -s localhost:8888/api/v1/run -H 'Content-Type: application/json' -d '{
 
 ### `POST /api/v1/tasks`（异步提交）
 
-请求 body：与 `POST /run` 相同，另增：
-
-| 字段 | 类型 | 必填 | 说明 |
-| --- | --- | --- | --- |
-| `callback_url` | string | 否 | 终态回调 URL（仅 `http`/`https`；默认拒私网） |
+请求 body：与 `POST /run` 相同（**不再**携带回调地址；出站目标仅在 yaml `Callbacks` 配置）。
 
 响应 `data`：
 
@@ -303,7 +299,9 @@ curl -s localhost:8888/api/v1/run -H 'Content-Type: application/json' -d '{
 
 ### 异步回调（出站）
 
-任务进入 `done` / `failed` 且提交时带了 `callback_url` 时，沙箱异步 `POST`：
+任务进入 `done` / `failed` 且 yaml `Callbacks` 中配置了有效目标时，沙箱向**全部**目标并行 `POST`（各目标独立密钥/重试，互不影响）。签名算法与入站相同，密钥与入站 `Auth.AccessKeys` 分离。
+
+全局限制在途投递数（默认 64），避免「任务洪峰 × 多 URL」打满出站连接。
 
 **请求头**
 
@@ -312,7 +310,7 @@ curl -s localhost:8888/api/v1/run -H 'Content-Type: application/json' -d '{
 | `Content-Type` | `application/json` |
 | `Idempotency-Key` | 等于 `task_id`（业务侧幂等键） |
 | `X-Sandbox-Task-Id` | 任务 ID |
-| `X-Access-Key` / `X-Timestamp` / `X-Nonce` / `X-Sign` | 与入站同风格的 HMAC 签名 |
+| `X-Access-Key` / `X-Timestamp` / `X-Nonce` / `X-Sign` | 该目标的出站 HMAC |
 
 **Body**
 
@@ -323,22 +321,22 @@ curl -s localhost:8888/api/v1/run -H 'Content-Type: application/json' -d '{
 | `error` | string | 可选 |
 | `result` | object | 可选，结构同运行结果 |
 
-业务侧返回 **2xx** 视为成功；否则按 `Callback.MaxRetries` / `RetryBackoffMs` 退避重试。默认拒私网；本地联调设 `Callback.AllowPrivateIP: true`。
+业务侧返回 **2xx** 视为成功；否则按该目标的 `MaxRetries` / `RetryBackoffMs` 退避重试。默认拒私网；本地联调设 `AllowPrivateIP: true`。回调是通知通道，需要强一致时可再 `GET /tasks/:id` 复核。
 
 ### gRPC
 
 ```bash
-# 需 grpcurl
+# 需 grpcurl；Auth 开启时还须带 metadata 签名
 grpcurl -plaintext localhost:8889 list
 grpcurl -plaintext -d '{"files":[{"path":"main.c","content":"#include <stdio.h>\nint main(){puts(\"hi\");}\n"}],"steps":[{"name":"compile","command":["gcc","-O2","main.c","-o","main"]},{"name":"run","command":["./main"]}],"artifacts":["main"]}' \
   localhost:8889 sandbox.Sandbox/Run
 ```
 
-字段与上表一致（`callback_url` 仅 `Submit`；`GetTask` 返回 `created_at` / `updated_at`）。完整定义见 [`pb/sandbox.proto`](pb/sandbox.proto)。
+字段与 HTTP 一致（`GetTask` 返回 `created_at` / `updated_at`）。完整定义见 [`pb/sandbox.proto`](pb/sandbox.proto)。
 
 ## 签名鉴权（类微信）
 
-默认关闭：`Auth.Enabled: false`。开启后 `/run`、`/tasks` 与对应 gRPC 必须带签；**不支持** `Authorization: Bearer`。`/health` 始终免鉴权。
+**默认开启**：`Auth.Enabled: true`。开启后 `/run`、`/tasks` 与对应 gRPC 必须带签；**不支持** `Authorization: Bearer`。`/health` 始终免鉴权。本地可显式 `Auth.Enabled: false`。
 
 **Header（推荐）**，也可用 query / JSON body 同名字段（Header 优先）：
 
@@ -364,15 +362,28 @@ X-Sign = hex(hmac_sha256(secret, 待签串))   # 小写
 gRPC 使用同名 **metadata**（小写：`x-access-key` 等）；消息体不参与哈希（与空 body 一致）。
 
 ```yaml
+# 入站：业务 → 沙箱
 Auth:
   Enabled: true
   SkewSeconds: 300
   AccessKeys:
     - Id: demo
       Secret: "change-me"
+
+# 出站：沙箱 → 业务（可多个；终态并行扇出，密钥可各不相同）
+Callbacks:
+  - Name: primary
+    URL: "https://biz.example/sandbox/hook"
+    AccessKeyId: sandbox-out
+    SignSecret: "outbound-secret"
+    AllowPrivateIP: false
+  - Name: audit
+    URL: "https://audit.example/hook"
+    AccessKeyId: sandbox-audit
+    SignSecret: "audit-secret"
 ```
 
-或环境变量（同 Id 时覆盖 yaml）：
+或入站密钥环境变量（同 Id 时覆盖 yaml）：
 
 ```bash
 export SANDBOX_ACCESS_KEYS='demo:change-me,app2:secret2'
@@ -386,12 +397,11 @@ export SANDBOX_ACCESS_KEYS='demo:change-me,app2:secret2'
 | --- | --- |
 | `Sandbox` | `PoolSize` / `MaxConcurrent` / `WorkDir` / `Seccomp` / `RequireCgroup` / `TaskTTLSeconds`（默认 `604800`=7d）/ `CompileCache` / `DefaultLimits` |
 | `Sandbox.CompileCache` | `Enabled`（默认 true）/ `TTLSeconds`（默认 `604800`=7d）/ `MaxEntries`（默认 1024）/ `Dir`（空则 `WorkDir/compile-cache`） |
-| `Auth` | `Enabled` / `SkewSeconds` / `AccessKeys` / `NonceMax` |
-| `Callback` | `TimeoutMs` / `MaxRetries` / `RetryBackoffMs` / `AllowPrivateIP` / `SignSecret` / `AccessKeyId` |
+| `Auth` | `Enabled`（默认 true）/ `SkewSeconds` / `AccessKeys` / `NonceMax` |
+| `Callbacks[]` | `Name` / `URL` / `AccessKeyId` / `SignSecret` / `TimeoutMs` / `MaxRetries` / `RetryBackoffMs` / `AllowPrivateIP` |
 | 全局 | `MaxBytes`（默认 16MB）· `Timeout` · `Prometheus` · `Http`/`Grpc` 开关 |
 
-启动时会 `Validate()`：`Auth.Enabled=true` 时至少一把 AccessKey，否则进程退出。
-
+启动时会 `Validate()`：`Auth.Enabled=true` 时至少一把 AccessKey；任一 `Callbacks[].URL` 非空时必须配置对应 `SignSecret`，否则进程退出。
 ## Docker
 
 镜像内置 gcc / g++ / Go（仅 C / C++ / Go）。运行必须加 `--privileged --cgroupns=host`，否则 cgroup 不可用。
@@ -494,7 +504,7 @@ make gen-rpc   # 修改 pb/sandbox.proto 后（需 PATH 中有 protoc，可用 ~
    检查时间窗（`SkewSeconds`）、nonce 是否重放、body 是否与算签时字节一致（含空白）；勿再使用 Bearer。
 
 4. **回调收不到 / 报私网**  
-   生产默认拒私网；本地 httptest 设 `Callback.AllowPrivateIP: true`。查看日志中的 `host=`（不含密钥）。
+   生产默认拒私网；本地 httptest 设对应项 `AllowPrivateIP: true`。查看日志中的 `name=` / `host=`（不含密钥）。
 
 ## License
 

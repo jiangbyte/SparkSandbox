@@ -9,7 +9,7 @@ import (
 )
 
 // ToRunRequest 将 HTTP/DTO 转为引擎请求。
-func ToRunRequest(req *types.RunReq, callbackURL string) *sandbox.RunRequest {
+func ToRunRequest(req *types.RunReq) *sandbox.RunRequest {
 	if req == nil {
 		return &sandbox.RunRequest{}
 	}
@@ -30,15 +30,14 @@ func ToRunRequest(req *types.RunReq, callbackURL string) *sandbox.RunRequest {
 		cases = append(cases, sandbox.TestCase{ID: tc.Id, Stdin: tc.Stdin})
 	}
 	return &sandbox.RunRequest{
-		Language:    req.Language,
-		Files:       outFiles,
-		Steps:       steps,
-		Artifacts:   append([]string{}, req.Artifacts...),
-		Stdin:       req.Stdin,
-		TestCases:   cases,
-		StopOnFail:  req.StopOnFail,
-		CallbackURL: callbackURL,
-		Env:         req.Env,
+		Language:   req.Language,
+		Files:      outFiles,
+		Steps:      steps,
+		Artifacts:  append([]string{}, req.Artifacts...),
+		Stdin:      req.Stdin,
+		TestCases:  cases,
+		StopOnFail: req.StopOnFail,
+		Env:        req.Env,
 		Limits: sandbox.Limits{
 			CPUMs:      req.Limits.CpuMs,
 			ClockMs:    req.Limits.ClockMs,
@@ -67,7 +66,7 @@ func SubmitToRunRequest(req *types.SubmitReq) *sandbox.RunRequest {
 		StopOnFail: req.StopOnFail,
 		Env:        req.Env,
 		Limits:     req.Limits,
-	}, req.CallbackUrl)
+	})
 }
 
 // ToRunResp 引擎结果转响应。

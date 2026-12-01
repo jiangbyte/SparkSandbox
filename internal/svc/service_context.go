@@ -80,22 +80,21 @@ func NewServiceContext(c config.Config) *ServiceContext {
 		Skew:   skew,
 	}
 
-	signSecret := c.Callback.SignSecret
-	accessKeyID := c.Callback.AccessKeyId
-	if signSecret == "" {
-		signSecret = keys.Load().FirstSecret()
+	// 多出站目标：各目标独立密钥，不回落入站 AccessKeys；终态并行扇出
+	cbCfgs := make([]sandbox.CallbackConfig, 0, len(c.Callbacks))
+	for _, cb := range c.Callbacks {
+		cbCfgs = append(cbCfgs, sandbox.CallbackConfig{
+			Name:           cb.Name,
+			URL:            cb.URL,
+			Timeout:        time.Duration(cb.TimeoutMs) * time.Millisecond,
+			MaxRetries:     cb.MaxRetries,
+			RetryBackoff:   time.Duration(cb.RetryBackoffMs) * time.Millisecond,
+			AllowPrivateIP: cb.AllowPrivateIP,
+			AccessKeyID:    cb.AccessKeyId,
+			SignSecret:     cb.SignSecret,
+		})
 	}
-	if accessKeyID == "" {
-		accessKeyID = keys.Load().FirstID()
-	}
-	poster := sandbox.NewCallbackPoster(sandbox.CallbackConfig{
-		Timeout:        time.Duration(c.Callback.TimeoutMs) * time.Millisecond,
-		MaxRetries:     c.Callback.MaxRetries,
-		RetryBackoff:   time.Duration(c.Callback.RetryBackoffMs) * time.Millisecond,
-		AllowPrivateIP: c.Callback.AllowPrivateIP,
-		AccessKeyID:    accessKeyID,
-		SignSecret:     signSecret,
-	})
+	hooks := sandbox.NewCallbackDispatcher(cbCfgs, 0)
 
 	ttl := time.Duration(c.Sandbox.TaskTTLSeconds) * time.Second
 	maxBytes := c.MaxBytes
@@ -104,6 +103,6 @@ func NewServiceContext(c config.Config) *ServiceContext {
 		Auth:      middleware.NewAuthMiddleware(c.Auth.Enabled, maxBytes, verifier).Handle,
 		Verifier:  verifier,
 		Executor:  eng,
-		TaskStore: sandbox.NewTaskStore(eng, ttl, poster),
+		TaskStore: sandbox.NewTaskStore(eng, ttl, hooks),
 	}
 }

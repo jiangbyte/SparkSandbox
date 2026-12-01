@@ -32,80 +32,128 @@ func TestValidateCallbackURL(t *testing.T) {
 	}
 }
 
-func TestCallbackPosterNotifySigned(t *testing.T) {
-	var gotKey, gotSign, gotAK string
+func TestDispatcherNotifyAllSigned(t *testing.T) {
+	var gotKey, gotSign, gotAK, gotTS, gotNonce string
 	var body []byte
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotKey = r.Header.Get("Idempotency-Key")
 		gotSign = r.Header.Get("X-Sign")
 		gotAK = r.Header.Get("X-Access-Key")
+		gotTS = r.Header.Get("X-Timestamp")
+		gotNonce = r.Header.Get("X-Nonce")
 		body, _ = io.ReadAll(r.Body)
 		w.WriteHeader(200)
 	}))
 	defer srv.Close()
 
-	p := NewCallbackPoster(CallbackConfig{
-		Timeout:        time.Second,
-		MaxRetries:     1,
-		RetryBackoff:   10 * time.Millisecond,
-		AllowPrivateIP: true,
-		AccessKeyID:    "demo",
-		SignSecret:     "change-me",
-	})
-	err := p.Notify(context.Background(), srv.URL, CallbackPayload{
-		TaskID: "task-1",
-		State:  "done",
+	d := NewCallbackDispatcher([]CallbackConfig{{
+		Name: "primary", URL: srv.URL, Timeout: time.Second, MaxRetries: 1,
+		RetryBackoff: 10 * time.Millisecond, AllowPrivateIP: true,
+		AccessKeyID: "sandbox-out", SignSecret: "out-secret",
+	}}, 8)
+	results := d.NotifyAll(context.Background(), CallbackPayload{
+		TaskID: "task-1", State: "done",
 		Result: &RunResult{Status: StatusAccepted, ExitCode: 0},
 	})
-	if err != nil {
-		t.Fatal(err)
+	if len(results) != 1 || results[0].Err != nil {
+		t.Fatalf("%+v", results)
 	}
-	if gotKey != "task-1" || gotAK != "demo" || gotSign == "" {
+	if gotKey != "task-1" || gotAK != "sandbox-out" || gotSign == "" {
 		t.Fatalf("headers key=%s ak=%s sign=%s", gotKey, gotAK, gotSign)
 	}
-	var payload CallbackPayload
-	if err := json.Unmarshal(body, &payload); err != nil {
-		t.Fatal(err)
+	expect := auth.Sign("out-secret", auth.BuildCanonical(gotAK, gotTS, gotNonce, auth.BodySHA256Hex(body)))
+	if gotSign != expect {
+		t.Fatalf("bad sign")
 	}
-	ts := ""
-	// 用收到的 body 复算签名校验
-	// 从 httptest 无法再取 timestamp；改为在 handler 内验签更完整
-	_ = ts
-	if payload.TaskID != "task-1" || payload.State != "done" {
-		t.Fatalf("%+v", payload)
-	}
-	canon := auth.BuildCanonical("demo", "", "", auth.BodySHA256Hex(body))
-	_ = canon
 }
 
-func TestCallbackPosterVerifyHMAC(t *testing.T) {
-	secret := "change-me"
-	var verified atomic.Bool
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		raw, _ := io.ReadAll(r.Body)
-		ak := r.Header.Get("X-Access-Key")
-		ts := r.Header.Get("X-Timestamp")
-		nonce := r.Header.Get("X-Nonce")
-		sign := r.Header.Get("X-Sign")
-		expect := auth.Sign(secret, auth.BuildCanonical(ak, ts, nonce, auth.BodySHA256Hex(raw)))
-		if sign == expect && r.Header.Get("Idempotency-Key") != "" {
-			verified.Store(true)
-			w.WriteHeader(200)
-			return
-		}
-		w.WriteHeader(401)
-	}))
-	defer srv.Close()
-
-	p := NewCallbackPoster(CallbackConfig{
-		Timeout: time.Second, MaxRetries: 0, AllowPrivateIP: true,
-		AccessKeyID: "demo", SignSecret: secret,
-	})
-	if err := p.Notify(context.Background(), srv.URL, CallbackPayload{TaskID: "t2", State: "done"}); err != nil {
-		t.Fatal(err)
+func TestDispatcherSkipEmpty(t *testing.T) {
+	d := NewCallbackDispatcher(nil, 4)
+	if d.Enabled() {
+		t.Fatal("empty should disable")
 	}
-	if !verified.Load() {
-		t.Fatal("callback signature not verified")
+	if res := d.NotifyAll(context.Background(), CallbackPayload{TaskID: "t", State: "done"}); res != nil {
+		t.Fatalf("%+v", res)
+	}
+}
+
+func TestDispatcherMultiFanOutParallel(t *testing.T) {
+	var hits atomic.Int32
+	var slowGate sync.WaitGroup
+	slowGate.Add(1)
+	makeSrv := func(delay bool) *httptest.Server {
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if delay {
+				slowGate.Wait()
+			}
+			hits.Add(1)
+			w.WriteHeader(200)
+		}))
+	}
+	s1 := makeSrv(true)
+	s2 := makeSrv(false)
+	defer s1.Close()
+	defer s2.Close()
+
+	d := NewCallbackDispatcher([]CallbackConfig{
+		{Name: "slow", URL: s1.URL, Timeout: 2 * time.Second, AllowPrivateIP: true, SignSecret: "a", AccessKeyID: "a"},
+		{Name: "fast", URL: s2.URL, Timeout: time.Second, AllowPrivateIP: true, SignSecret: "b", AccessKeyID: "b"},
+	}, 8)
+
+	done := make(chan []NotifyResult, 1)
+	go func() {
+		done <- d.NotifyAll(context.Background(), CallbackPayload{TaskID: "fan", State: "done"})
+	}()
+
+	deadline := time.Now().Add(500 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		if hits.Load() >= 1 { // fast 先完成，证明未串行等 slow
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if hits.Load() < 1 {
+		t.Fatal("fast callback should complete while slow still blocked")
+	}
+	slowGate.Done()
+	results := <-done
+	if len(results) != 2 || results[0].Err != nil || results[1].Err != nil {
+		t.Fatalf("%+v", results)
+	}
+	if hits.Load() != 2 {
+		t.Fatalf("hits=%d", hits.Load())
+	}
+}
+
+func TestDispatcherOneFailOthersOK(t *testing.T) {
+	okSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(200)
+	}))
+	defer okSrv.Close()
+	badSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(500)
+	}))
+	defer badSrv.Close()
+
+	d := NewCallbackDispatcher([]CallbackConfig{
+		{Name: "ok", URL: okSrv.URL, MaxRetries: 0, AllowPrivateIP: true, SignSecret: "s", AccessKeyID: "k"},
+		{Name: "bad", URL: badSrv.URL, MaxRetries: 0, AllowPrivateIP: true, SignSecret: "s", AccessKeyID: "k"},
+	}, 8)
+	results := d.NotifyAll(context.Background(), CallbackPayload{TaskID: "t", State: "done"})
+	if len(results) != 2 {
+		t.Fatalf("%+v", results)
+	}
+	var okErr, badErr error
+	for _, r := range results {
+		if r.Name == "ok" {
+			okErr = r.Err
+		}
+		if r.Name == "bad" {
+			badErr = r.Err
+		}
+	}
+	if okErr != nil || badErr == nil {
+		t.Fatalf("ok=%v bad=%v", okErr, badErr)
 	}
 }
 
@@ -119,12 +167,13 @@ func TestCallbackRetryThenOK(t *testing.T) {
 		w.WriteHeader(200)
 	}))
 	defer srv.Close()
-	p := NewCallbackPoster(CallbackConfig{
-		Timeout: time.Second, MaxRetries: 3, RetryBackoff: 5 * time.Millisecond,
+	d := NewCallbackDispatcher([]CallbackConfig{{
+		URL: srv.URL, Timeout: time.Second, MaxRetries: 3, RetryBackoff: 5 * time.Millisecond,
 		AllowPrivateIP: true, AccessKeyID: "demo", SignSecret: "s",
-	})
-	if err := p.Notify(context.Background(), srv.URL, CallbackPayload{TaskID: "t", State: "failed"}); err != nil {
-		t.Fatal(err)
+	}}, 4)
+	results := d.NotifyAll(context.Background(), CallbackPayload{TaskID: "t", State: "failed"})
+	if len(results) != 1 || results[0].Err != nil {
+		t.Fatalf("%+v", results)
 	}
 	if n.Load() != 3 {
 		t.Fatalf("attempts=%d", n.Load())
@@ -138,44 +187,56 @@ func (stubExec) Run(context.Context, *RunRequest) (*RunResult, error) {
 }
 func (stubExec) Health() HealthInfo { return HealthInfo{OK: true} }
 
-func TestTaskStoreCallbackConcurrent(t *testing.T) {
+func TestTaskStoreMultiCallbackConcurrent(t *testing.T) {
 	var mu sync.Mutex
-	got := map[string]bool{}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		raw, _ := io.ReadAll(r.Body)
-		var p CallbackPayload
-		_ = json.Unmarshal(raw, &p)
-		mu.Lock()
-		got[p.TaskID] = true
-		mu.Unlock()
-		time.Sleep(20 * time.Millisecond) // 模拟慢回调，验证不串行堵死
-		w.WriteHeader(200)
-	}))
-	defer srv.Close()
+	got := map[string]map[string]bool{} // task -> endpoint
+	makeSrv := func(name string) *httptest.Server {
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			raw, _ := io.ReadAll(r.Body)
+			var p CallbackPayload
+			_ = json.Unmarshal(raw, &p)
+			mu.Lock()
+			if got[p.TaskID] == nil {
+				got[p.TaskID] = map[string]bool{}
+			}
+			got[p.TaskID][name] = true
+			mu.Unlock()
+			time.Sleep(15 * time.Millisecond)
+			w.WriteHeader(200)
+		}))
+	}
+	s1 := makeSrv("a")
+	s2 := makeSrv("b")
+	defer s1.Close()
+	defer s2.Close()
 
-	poster := NewCallbackPoster(CallbackConfig{
-		Timeout: time.Second, MaxRetries: 1, AllowPrivateIP: true,
-		AccessKeyID: "demo", SignSecret: "s",
-	})
-	store := NewTaskStore(stubExec{}, time.Minute, poster)
+	hooks := NewCallbackDispatcher([]CallbackConfig{
+		{Name: "a", URL: s1.URL, AllowPrivateIP: true, SignSecret: "s", AccessKeyID: "k"},
+		{Name: "b", URL: s2.URL, AllowPrivateIP: true, SignSecret: "s", AccessKeyID: "k"},
+	}, 16)
+	store := NewTaskStore(stubExec{}, time.Minute, hooks)
 
 	const N = 8
 	ids := make([]string, 0, N)
 	for i := 0; i < N; i++ {
 		task, err := store.Submit(&RunRequest{
-			Files:       []FileContent{{Path: "main.py", Content: []byte("print(1)")}},
-			Steps:       []Step{{Command: []string{"python3", "-u", "main.py"}}},
-			CallbackURL: srv.URL,
+			Files: []FileContent{{Path: "main.py", Content: []byte("print(1)")}},
+			Steps: []Step{{Command: []string{"python3", "-u", "main.py"}}},
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
 		ids = append(ids, task.ID)
 	}
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		mu.Lock()
-		n := len(got)
+		n := 0
+		for _, m := range got {
+			if m["a"] && m["b"] {
+				n++
+			}
+		}
 		mu.Unlock()
 		if n == N {
 			break
@@ -184,12 +245,9 @@ func TestTaskStoreCallbackConcurrent(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(got) != N {
-		t.Fatalf("got %d callbacks want %d", len(got), N)
-	}
 	for _, id := range ids {
-		if !got[id] {
-			t.Fatalf("missing callback for %s", id)
+		if !got[id]["a"] || !got[id]["b"] {
+			t.Fatalf("task %s incomplete: %+v", id, got[id])
 		}
 	}
 }
