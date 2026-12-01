@@ -55,6 +55,9 @@ func NewEngine(cfg EngineConfig) (*Engine, error) {
 	if cfg.DefaultLimits.CPUMs == 0 {
 		cfg.DefaultLimits = DefaultLimits()
 	}
+	if cfg.CompileLimits.CPUMs == 0 {
+		cfg.CompileLimits = DefaultCompileLimits()
+	}
 
 	cg, err := linux.DetectAndOpenCgroup(cfg.CgroupRoot)
 	if err != nil {
@@ -135,12 +138,12 @@ func (e *Engine) Run(ctx context.Context, req *RunRequest) (*RunResult, error) {
 	e.inFlight.Add(1)
 	defer e.inFlight.Add(-1)
 
-	lim := MergeLimits(e.cfg.DefaultLimits, req.Limits)
-	if req.Limits.Network {
-		lim.Network = true
-	} else {
-		lim.Network = false
-	}
+	// 1. 运行限额：请求 limits 覆盖 DefaultLimits；网络仅运行步可开
+	runLim := MergeLimits(e.cfg.DefaultLimits, req.Limits)
+	runLim.Network = req.Limits.Network
+	// 2. 编译限额：独立 CompileLimits，不继承题面 limits；编译始终禁网
+	compileLim := e.cfg.CompileLimits
+	compileLim.Network = false
 
 	cases, err := normalizeTestCases(req)
 	if err != nil {
@@ -163,9 +166,10 @@ func (e *Engine) Run(ctx context.Context, req *RunRequest) (*RunResult, error) {
 	}
 	defer e.runner.CleanupWorkdir(workDir)
 
-	stepLim := toLinuxLimits(lim)
+	compileStepLim := toLinuxLimits(compileLim)
+	runStepLim := toLinuxLimits(runLim)
 	buildSteps := steps[:len(steps)-1]
-	// 1. 有编译步且声明 artifacts 时先查缓存；命中则跳过编译
+	// 3. 有编译步且声明 artifacts 时先查缓存；命中则跳过编译
 	cacheKey := ""
 	if len(buildSteps) > 0 && len(req.Artifacts) > 0 && e.cache != nil && e.cache.Enabled() {
 		cacheKey = CompileCacheKey(req.Language, buildSteps, req.Files)
@@ -173,11 +177,11 @@ func (e *Engine) Run(ctx context.Context, req *RunRequest) (*RunResult, error) {
 			buildSteps = nil
 		}
 	}
-	// 2. 未命中则执行编译，成功后按 artifacts 写入缓存
+	// 4. 未命中则执行编译（宽限额），成功后按 artifacts 写入缓存
 	for _, step := range buildSteps {
 		env := append(append([]string{}, req.Env...), step.Env...)
 		env = absolutizeWorkdirEnv(env, e.runner.WorkMount)
-		raw := e.runner.RunStep(ctx, workDir, step.Command, "", env, stepLim)
+		raw := e.runner.RunStep(ctx, workDir, step.Command, "", env, compileStepLim)
 		res := fromLinuxResult(raw)
 		if res.Status != StatusAccepted {
 			if step.Name == "compile" && res.Status == StatusNonZeroExit {
@@ -190,7 +194,7 @@ func (e *Engine) Run(ctx context.Context, req *RunRequest) (*RunResult, error) {
 		_ = e.cache.Put(cacheKey, req.Language, workDir, req.Artifacts)
 	}
 
-	// 3. 运行步：按测试点多次执行，不再重新编译
+	// 5. 运行步：按测试点多次执行，套请求/默认运行限额
 	runStep := steps[len(steps)-1]
 	runEnv := append(append([]string{}, req.Env...), runStep.Env...)
 	runEnv = absolutizeWorkdirEnv(runEnv, e.runner.WorkMount)
@@ -200,7 +204,7 @@ func (e *Engine) Run(ctx context.Context, req *RunRequest) (*RunResult, error) {
 		if err := ctx.Err(); err != nil {
 			break
 		}
-		raw := e.runner.RunStep(ctx, workDir, runStep.Command, tc.Stdin, runEnv, stepLim)
+		raw := e.runner.RunStep(ctx, workDir, runStep.Command, tc.Stdin, runEnv, runStepLim)
 		one := fromLinuxResult(raw)
 		cr := CaseResult{
 			ID: tc.ID, Status: one.Status, ExitCode: one.ExitCode, Signal: one.Signal,

@@ -97,14 +97,15 @@ type EngineConfig struct {
 	NetworkDefault  bool
 	RequireCgroup   bool
 	TaskTTL         time.Duration
-	DefaultLimits   Limits
+	DefaultLimits   Limits // 运行步默认限额；请求 limits 覆盖
+	CompileLimits   Limits // 编译步限额（与运行分离，避免 OJ 题限卡死编译）
 	RunAsUID        int
 	RunAsGID        int
 	SelfPath        string // 可选：沙箱引导可执行文件，默认 os.Executable
 	CompileCache    CompileCacheConfig
 }
 
-// DefaultLimits 返回安全的默认限额。
+// DefaultLimits 返回运行步安全默认限额。
 func DefaultLimits() Limits {
 	return Limits{
 		CPUMs:      1000,
@@ -115,6 +116,20 @@ func DefaultLimits() Limits {
 		Proc:       64,
 		Network:    false,
 		FileSizeKb: 49152,
+	}
+}
+
+// DefaultCompileLimits 返回编译步默认限额（仍隔离/禁网，但资源远宽于运行题限）。
+func DefaultCompileLimits() Limits {
+	return Limits{
+		CPUMs:      60000,
+		ClockMs:    120000,
+		MemoryKb:   1048576,
+		StackKb:    65536,
+		OutputKb:   65536,
+		Proc:       256,
+		Network:    false,
+		FileSizeKb: 524288,
 	}
 }
 

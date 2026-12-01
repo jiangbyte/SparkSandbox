@@ -1,0 +1,599 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>light-sandbox demo</title>
+  <style>
+    :root {
+      --primary: #1677ff;
+      --success: #52c41a;
+      --error: #ff4d4f;
+      --warning: #faad14;
+      --text: rgba(0, 0, 0, 0.88);
+      --text-secondary: rgba(0, 0, 0, 0.45);
+      --border: #d9d9d9;
+      --bg: #ffffff;
+      --bg-muted: #f5f5f5;
+      --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial,
+        "Noto Sans", "PingFang SC", "Microsoft YaHei", sans-serif;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+      border-radius: 0 !important;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      font-family: var(--font);
+      font-size: 14px;
+      color: var(--text);
+      background: var(--bg-muted);
+    }
+
+    body {
+      display: flex;
+      flex-direction: column;
+      min-height: 100vh;
+    }
+
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 12px 20px;
+      background: var(--bg);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .brand {
+      font-size: 18px;
+      font-weight: 600;
+      color: var(--text);
+      letter-spacing: -0.02em;
+    }
+
+    .brand span {
+      color: var(--primary);
+      font-weight: 700;
+    }
+
+    .health {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      color: var(--text-secondary);
+      font-size: 13px;
+    }
+
+    .dot {
+      width: 8px;
+      height: 8px;
+      background: var(--border);
+      flex-shrink: 0;
+    }
+
+    .dot.ok { background: var(--success); }
+    .dot.bad { background: var(--error); }
+
+    .main {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+      padding: 16px 20px 20px;
+      min-height: 0;
+    }
+
+    @media (max-width: 900px) {
+      .main { grid-template-columns: 1fr; }
+    }
+
+    .panel {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+
+    .panel-hd {
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--border);
+      font-weight: 600;
+      background: var(--bg);
+    }
+
+    .panel-bd {
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      flex: 1;
+      min-height: 0;
+    }
+
+    .row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: flex-end;
+    }
+
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      min-width: 0;
+    }
+
+    .field.grow { flex: 1; }
+
+    label {
+      font-size: 13px;
+      color: var(--text-secondary);
+    }
+
+    input[type="text"],
+    input[type="number"],
+    select,
+    textarea,
+    button {
+      font: inherit;
+      color: var(--text);
+      border: 1px solid var(--border);
+      background: var(--bg);
+      outline: none;
+    }
+
+    input[type="text"],
+    input[type="number"],
+    select {
+      height: 32px;
+      padding: 0 11px;
+      line-height: 30px;
+    }
+
+    input:hover, select:hover, textarea:hover {
+      border-color: var(--primary);
+    }
+
+    input:focus, select:focus, textarea:focus {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 2px rgba(22, 119, 255, 0.2);
+    }
+
+    textarea {
+      width: 100%;
+      padding: 8px 11px;
+      resize: vertical;
+      line-height: 1.5;
+      font-family: var(--mono);
+      font-size: 13px;
+    }
+
+    #code {
+      flex: 1;
+      min-height: 280px;
+    }
+
+    #stdin {
+      min-height: 72px;
+    }
+
+    .limits {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+      gap: 10px;
+    }
+
+    button {
+      height: 32px;
+      padding: 0 15px;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+
+    button:disabled {
+      cursor: not-allowed;
+      opacity: 0.55;
+    }
+
+    .btn-primary {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: #fff;
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background: #4096ff;
+      border-color: #4096ff;
+    }
+
+    .btn-default:hover:not(:disabled) {
+      color: var(--primary);
+      border-color: var(--primary);
+    }
+
+    .actions {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .hint {
+      color: var(--text-secondary);
+      font-size: 12px;
+    }
+
+    .meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 16px;
+      font-size: 13px;
+      color: var(--text-secondary);
+    }
+
+    .meta strong {
+      color: var(--text);
+      font-weight: 600;
+    }
+
+    .status {
+      display: inline-block;
+      padding: 0 8px;
+      height: 22px;
+      line-height: 20px;
+      border: 1px solid var(--border);
+      font-size: 12px;
+      background: var(--bg-muted);
+    }
+
+    .status.ok {
+      color: var(--success);
+      border-color: var(--success);
+      background: #f6ffed;
+    }
+
+    .status.bad {
+      color: var(--error);
+      border-color: var(--error);
+      background: #fff2f0;
+    }
+
+    .status.warn {
+      color: #d48806;
+      border-color: var(--warning);
+      background: #fffbe6;
+    }
+
+    .out {
+      flex: 1;
+      min-height: 120px;
+      margin: 0;
+      padding: 10px 12px;
+      background: var(--bg-muted);
+      border: 1px solid var(--border);
+      overflow: auto;
+      white-space: pre-wrap;
+      word-break: break-word;
+      font-family: var(--mono);
+      font-size: 13px;
+      line-height: 1.5;
+    }
+
+    .out.err {
+      border-color: #ffccc7;
+      background: #fff2f0;
+    }
+
+    .footer {
+      padding: 8px 20px 12px;
+      color: var(--text-secondary);
+      font-size: 12px;
+    }
+  </style>
+</head>
+<body>
+  <header class="header">
+    <div class="brand"><span>light-sandbox</span> demo</div>
+    <div class="health">
+      <span class="dot" id="healthDot"></span>
+      <span id="healthText">检查中…</span>
+      <button type="button" class="btn-default" id="btnHealth">刷新</button>
+    </div>
+  </header>
+
+  <main class="main">
+    <section class="panel">
+      <div class="panel-hd">编写与运行</div>
+      <div class="panel-bd">
+        <div class="row">
+          <div class="field">
+            <label for="lang">语言</label>
+            <select id="lang">
+              <option value="c">C</option>
+              <option value="cpp">C++</option>
+              <option value="go">Go</option>
+            </select>
+          </div>
+          <div class="actions">
+            <button type="button" class="btn-primary" id="btnRun">运行</button>
+            <button type="button" class="btn-default" id="btnReset">重置模板</button>
+          </div>
+          <span class="hint">同步 POST /api/v1/run · limits 仅约束运行步 · demo 已关鉴权</span>
+        </div>
+
+        <div class="field grow" style="flex:1;display:flex;flex-direction:column;min-height:0;">
+          <label for="code">源码</label>
+          <textarea id="code" spellcheck="false"></textarea>
+        </div>
+
+        <div class="field">
+          <label for="stdin">标准输入 stdin</label>
+          <textarea id="stdin" spellcheck="false" placeholder="可选"></textarea>
+        </div>
+
+        <div class="limits">
+          <div class="field">
+            <label for="cpuMs">cpu_ms</label>
+            <input type="number" id="cpuMs" min="1" value="1000" />
+          </div>
+          <div class="field">
+            <label for="clockMs">clock_ms</label>
+            <input type="number" id="clockMs" min="1" value="3000" />
+          </div>
+          <div class="field">
+            <label for="memoryKb">memory_kb</label>
+            <input type="number" id="memoryKb" min="1" value="262144" />
+          </div>
+          <div class="field">
+            <label for="outputKb">output_kb</label>
+            <input type="number" id="outputKb" min="1" value="16384" />
+          </div>
+          <div class="field">
+            <label for="proc">proc</label>
+            <input type="number" id="proc" min="1" value="64" />
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-hd">执行结果</div>
+      <div class="panel-bd">
+        <div class="meta">
+          <span>状态 <span class="status" id="status">—</span></span>
+          <span>exit <strong id="exitCode">—</strong></span>
+          <span>time_ms <strong id="timeMs">—</strong></span>
+          <span>wall_ms <strong id="wallMs">—</strong></span>
+          <span>memory_kb <strong id="memKb">—</strong></span>
+        </div>
+        <div class="field grow" style="flex:1;display:flex;flex-direction:column;min-height:0;">
+          <label>stdout</label>
+          <pre class="out" id="stdout"></pre>
+        </div>
+        <div class="field grow" style="flex:1;display:flex;flex-direction:column;min-height:0;">
+          <label>stderr</label>
+          <pre class="out err" id="stderr"></pre>
+        </div>
+        <div class="field">
+          <label>message / 错误</label>
+          <pre class="out" id="message"></pre>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">镜像内置 gcc / g++ / Go。生产请使用带鉴权的 light-sandbox 镜像。</footer>
+
+  <script>
+    // 各语言运行步限额预设（编译步走服务端 CompileLimits，不受此处影响）
+    const TEMPLATES = {
+      c: {
+        code: '#include <stdio.h>\n\nint main(void) {\n  int a = 0, b = 0;\n  if (scanf("%d %d", &a, &b) == 2) {\n    printf("%d\\n", a + b);\n  } else {\n    printf("%d\\n", 1 + 1);\n  }\n  return 0;\n}\n',
+        stdin: '1 2\n',
+        limits: { cpuMs: 1000, clockMs: 3000, memoryKb: 262144, outputKb: 16384, proc: 64 },
+      },
+      cpp: {
+        code: '#include <bits/stdc++.h>\nusing namespace std;\n\nint main() {\n  long long a, b;\n  if (cin >> a >> b) {\n    cout << a + b << endl;\n  } else {\n    cout << 40 + 2 << endl;\n  }\n  return 0;\n}\n',
+        stdin: '3 4\n',
+        limits: { cpuMs: 2000, clockMs: 5000, memoryKb: 262144, outputKb: 16384, proc: 64 },
+      },
+      go: {
+        code: 'package main\n\nimport "fmt"\n\nfunc main() {\n  var a, b int\n  if _, err := fmt.Scan(&a, &b); err == nil {\n    fmt.Println(a + b)\n  } else {\n    fmt.Println(40 + 2)\n  }\n}\n',
+        stdin: '10 32\n',
+        limits: { cpuMs: 3000, clockMs: 5000, memoryKb: 524288, outputKb: 16384, proc: 128 },
+      },
+    };
+
+    const el = (id) => document.getElementById(id);
+
+    function applyLimits(lim) {
+      el('cpuMs').value = lim.cpuMs;
+      el('clockMs').value = lim.clockMs;
+      el('memoryKb').value = lim.memoryKb;
+      el('outputKb').value = lim.outputKb;
+      el('proc').value = lim.proc;
+    }
+
+    function applyTemplate(lang) {
+      const t = TEMPLATES[lang] || TEMPLATES.c;
+      el('code').value = t.code;
+      el('stdin').value = t.stdin;
+      applyLimits(t.limits);
+    }
+
+    function buildPayload() {
+      const lang = el('lang').value;
+      const code = el('code').value;
+      const stdin = el('stdin').value;
+      const limits = {
+        cpu_ms: Number(el('cpuMs').value) || 1000,
+        clock_ms: Number(el('clockMs').value) || 3000,
+        memory_kb: Number(el('memoryKb').value) || 262144,
+        output_kb: Number(el('outputKb').value) || 16384,
+        proc: Number(el('proc').value) || 64,
+      };
+
+      if (lang === 'c') {
+        return {
+          language: 'c',
+          files: [{ path: 'main.c', content: code }],
+          steps: [
+            { name: 'compile', command: ['gcc', '-O2', 'main.c', '-o', 'main'] },
+            { name: 'run', command: ['./main'] },
+          ],
+          artifacts: ['main'],
+          stdin,
+          limits,
+        };
+      }
+      if (lang === 'cpp') {
+        return {
+          language: 'cpp',
+          files: [{ path: 'main.cpp', content: code }],
+          steps: [
+            { name: 'compile', command: ['g++', '-O2', '-std=c++17', 'main.cpp', '-o', 'main'] },
+            { name: 'run', command: ['./main'] },
+          ],
+          artifacts: ['main'],
+          stdin,
+          limits,
+        };
+      }
+      return {
+        language: 'go',
+        files: [{ path: 'main.go', content: code }],
+        steps: [
+          {
+            name: 'compile',
+            command: ['go', 'build', '-p', '1', '-o', 'main', 'main.go'],
+            env: [
+              'CGO_ENABLED=0',
+              'GOCACHE=.gocache',
+              'GOPATH=.gopath',
+              'GOTOOLCHAIN=local',
+              'GOTELEMETRY=off',
+              'GOMAXPROCS=2',
+            ],
+          },
+          { name: 'run', command: ['./main'] },
+        ],
+        artifacts: ['main'],
+        stdin,
+        limits,
+      };
+    }
+
+    function setStatus(text, kind) {
+      const node = el('status');
+      node.textContent = text || '—';
+      node.className = 'status' + (kind ? ' ' + kind : '');
+    }
+
+    function statusKind(status) {
+      if (!status) return '';
+      if (status === 'Accepted') return 'ok';
+      if (
+        status === 'TimeLimitExceeded' ||
+        status === 'MemoryLimitExceeded' ||
+        status === 'OutputLimitExceeded'
+      ) {
+        return 'warn';
+      }
+      return 'bad';
+    }
+
+    function clearResult() {
+      setStatus('—', '');
+      el('exitCode').textContent = '—';
+      el('timeMs').textContent = '—';
+      el('wallMs').textContent = '—';
+      el('memKb').textContent = '—';
+      el('stdout').textContent = '';
+      el('stderr').textContent = '';
+      el('message').textContent = '';
+    }
+
+    function showResult(data) {
+      const r = data || {};
+      setStatus(r.status || '—', statusKind(r.status));
+      el('exitCode').textContent = r.exit_code != null ? String(r.exit_code) : '—';
+      el('timeMs').textContent = r.time_ms != null ? String(r.time_ms) : '—';
+      el('wallMs').textContent = r.wall_time_ms != null ? String(r.wall_time_ms) : '—';
+      el('memKb').textContent = r.memory_kb != null ? String(r.memory_kb) : '—';
+      el('stdout').textContent = r.stdout || '';
+      el('stderr').textContent = r.stderr || '';
+      el('message').textContent = r.message || '';
+    }
+
+    async function refreshHealth() {
+      const dot = el('healthDot');
+      const text = el('healthText');
+      try {
+        const res = await fetch('/api/v1/health');
+        const body = await res.json();
+        if (body && body.code === 0 && body.data && body.data.ok) {
+          dot.className = 'dot ok';
+          const d = body.data;
+          text.textContent =
+            '健康 · cgroup ' +
+            (d.cgroup_version || '?') +
+            ' · 并发 ' +
+            (d.in_flight || 0) +
+            '/' +
+            (d.max_concurrent || '?');
+        } else {
+          dot.className = 'dot bad';
+          text.textContent = '异常 · ' + ((body && body.message) || res.status);
+        }
+      } catch (e) {
+        dot.className = 'dot bad';
+        text.textContent = '不可达 · ' + (e && e.message ? e.message : e);
+      }
+    }
+
+    async function run() {
+      const btn = el('btnRun');
+      btn.disabled = true;
+      clearResult();
+      setStatus('运行中…', 'warn');
+      try {
+        const res = await fetch('/api/v1/run', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(buildPayload()),
+        });
+        const body = await res.json();
+        if (!body || body.code !== 0) {
+          setStatus('请求失败', 'bad');
+          el('message').textContent =
+            (body && (body.message || JSON.stringify(body))) || 'HTTP ' + res.status;
+          return;
+        }
+        showResult(body.data);
+      } catch (e) {
+        setStatus('网络错误', 'bad');
+        el('message').textContent = e && e.message ? e.message : String(e);
+      } finally {
+        btn.disabled = false;
+        refreshHealth();
+      }
+    }
+
+    el('lang').addEventListener('change', () => applyTemplate(el('lang').value));
+    el('btnReset').addEventListener('click', () => applyTemplate(el('lang').value));
+    el('btnRun').addEventListener('click', run);
+    el('btnHealth').addEventListener('click', refreshHealth);
+
+    applyTemplate('c');
+    refreshHealth();
+  </script>
+</body>
+</html>

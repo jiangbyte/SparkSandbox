@@ -47,6 +47,7 @@ OJ 判题 · LLM 代码执行 · HTTP + gRPC 单二进制
 ├── pkg/
 │   ├── auth/         签名验签、密钥表、nonce 防重放
 │   └── sandbox/      执行引擎 + linux 隔离实现
+├── demo/             浏览器 demo 静态页（原生 HTML）
 ├── deploy/           Docker / cgroup 检查脚本
 └── test/
     ├── security/     安全回归（交付必过）
@@ -67,6 +68,23 @@ make check-cgroup   # 检查本机 cgroup 是否可用
 ```
 
 无 cgroup 写权限时，安全测试会**失败**（不会静默跳过）。容器内建议 `--privileged` + `--cgroupns=host`。
+
+## 开箱体验
+
+一条命令拉起带页面的 demo（需 Linux + Docker；必须 `--privileged --cgroupns=host`）：
+
+```bash
+DEMO=registry.cn-beijing.aliyuncs.com/jiangbytecr/light-sandbox-demo:latest
+docker pull "$DEMO"
+docker run --rm --privileged --cgroupns=host -p 8080:8080 "$DEMO"
+```
+
+浏览器打开 [http://127.0.0.1:8080](http://127.0.0.1:8080)，选择 C / C++ / Go 后点「运行」即可。demo 镜像**关闭鉴权**，仅用于演示；生产请用纯沙箱镜像并开启 `Auth`。
+
+| 镜像 | 用途 | 端口 |
+| --- | --- | --- |
+| `light-sandbox-demo` | 页面 + API（nginx 同源反代） | `8080` |
+| `light-sandbox` | 仅沙箱 API / gRPC | `8888` / `8889` |
 
 ## 快速开始
 
@@ -139,7 +157,9 @@ HTTP JSON 字段名与下表一致；gRPC 为同义 snake_case（见 [`pb/sandbo
 
 ### 公共类型
 
-#### `Limits`（资源限额；`0` / 省略表示用服务端默认）
+#### `Limits`（**运行步**资源限额；`0` / 省略表示用服务端 `DefaultLimits`）
+
+编译步（`steps` 除最后一步外）**不使用**请求里的 `limits`，而使用 yaml `Sandbox.CompileLimits`（默认更宽：60s CPU / 120s 墙钟 / 1GiB / 256 进程等），避免 OJ 题限把 `gcc`/`go build` 卡死。编译仍走命名空间 + seccomp + 默认禁网。
 
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
@@ -149,7 +169,7 @@ HTTP JSON 字段名与下表一致；gRPC 为同义 snake_case（见 [`pb/sandbo
 | `stack_kb` | int64 | 否 | 栈上限（KiB） |
 | `output_kb` | int64 | 否 | stdout+stderr 捕获上限（KiB） |
 | `proc` | int64 | 否 | 进程数上限 |
-| `network` | bool | 否 | 是否允许网络（默认跟随 `Sandbox.NetworkDefault`，一般为 `false`） |
+| `network` | bool | 否 | 是否允许网络（仅运行步；编译步始终禁网） |
 | `file_size_kb` | int64 | 否 | 单文件大小上限（KiB） |
 
 #### `FileContent`
@@ -233,7 +253,7 @@ HTTP JSON 字段名与下表一致；gRPC 为同义 snake_case（见 [`pb/sandbo
 | `test_cases` | `TestCase[]` | 否 | 多测输入；编译一次、按点运行 |
 | `stop_on_fail` | bool | 否 | 多测时遇非 Accepted 是否停止后续测点 |
 | `env` | string[] | 否 | 请求级环境变量，与步骤 `env` 合并 |
-| `limits` | `Limits` | 否 | 资源限额 |
+| `limits` | `Limits` | 否 | **仅运行步**资源限额；编译步使用服务端 `Sandbox.CompileLimits` |
 
 #### `Step`
 
@@ -395,7 +415,7 @@ export SANDBOX_ACCESS_KEYS='demo:change-me,app2:secret2'
 
 | 段 | 关键项 |
 | --- | --- |
-| `Sandbox` | `PoolSize` / `MaxConcurrent` / `WorkDir` / `Seccomp` / `RequireCgroup` / `TaskTTLSeconds`（默认 `604800`=7d）/ `CompileCache` / `DefaultLimits` |
+| `Sandbox` | `PoolSize` / `MaxConcurrent` / `WorkDir` / `Seccomp` / `RequireCgroup` / `TaskTTLSeconds`（默认 `604800`=7d）/ `CompileCache` / `DefaultLimits`（运行）/ `CompileLimits`（编译，默认 60s CPU / 120s 墙钟 / 1GiB / 256 进程） |
 | `Sandbox.CompileCache` | `Enabled`（默认 true）/ `TTLSeconds`（默认 `604800`=7d）/ `MaxEntries`（默认 1024）/ `Dir`（空则 `WorkDir/compile-cache`） |
 | `Auth` | `Enabled`（默认 true）/ `SkewSeconds` / `AccessKeys` / `NonceMax` |
 | `Callbacks[]` | `Name` / `URL` / `AccessKeyId` / `SignSecret` / `TimeoutMs` / `MaxRetries` / `RetryBackoffMs` / `AllowPrivateIP` |
@@ -406,36 +426,49 @@ export SANDBOX_ACCESS_KEYS='demo:change-me,app2:secret2'
 
 镜像内置 gcc / g++ / Go（仅 C / C++ / Go）。运行必须加 `--privileged --cgroupns=host`，否则 cgroup 不可用。
 
-### 拉取使用
+仓库：`registry.cn-beijing.aliyuncs.com/jiangbytecr/`。
+
+| 镜像 | 说明 |
+| --- | --- |
+| `light-sandbox` | 纯沙箱；默认开鉴权（`etc/sandbox.yaml`） |
+| `light-sandbox-demo` | 沙箱 + [`demo/index.html`](demo/index.html) + nginx；关鉴权（`etc/sandbox.demo.yaml`） |
+
+带页面体验见上文 [开箱体验](#开箱体验)。纯 API：
 
 ```bash
 IMG=registry.cn-beijing.aliyuncs.com/jiangbytecr/light-sandbox:latest
-
 docker pull "$IMG"
 docker run --rm --privileged --cgroupns=host \
   -p 8888:8888 -p 8889:8889 \
   "$IMG"
+curl -s localhost:8888/api/v1/health
 ```
 
 | 端口 | 用途 |
 | --- | --- |
+| `8080` | demo 页面 + `/api`（仅 demo 镜像） |
 | `8888` | HTTP `/api/v1/*` |
 | `8889` | gRPC `sandbox.Sandbox` |
 
+也可按版本拉取：`v0.2.2` · `v0.2.1` · `v0.2.0` 等（两镜像共用同一 tag）。
+
+### 自行构建 / 推送
+
 ```bash
-curl -s localhost:8888/api/v1/health
+# 一次构建两个镜像（统一 IMAGE_TAG，默认 latest）
+make docker-build
+# 推送到阿里云仓库（需先 docker login registry.cn-beijing.aliyuncs.com）
+make docker-push
+
+# 指定版本
+make docker-build IMAGE_TAG=v0.2.3
+make docker-push IMAGE_TAG=v0.2.3
 ```
 
-也可按版本拉取：`v0.2.2` · `v0.2.1` · `v0.2.0` 等。
-
-### 自行构建
+本地跑 demo：
 
 ```bash
-# 生产镜像（关闭 OCI attestation，兼容部分私有仓库）
-docker build --provenance=false --sbom=false -t light-sandbox:local .
-docker run --rm --privileged --cgroupns=host \
-  -p 8888:8888 -p 8889:8889 \
-  light-sandbox:local
+docker run --rm --privileged --cgroupns=host -p 8080:8080 light-sandbox-demo:local
 ```
 
 跑安全 + e2e 测试镜像：

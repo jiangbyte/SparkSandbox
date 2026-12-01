@@ -19,30 +19,37 @@ type ServiceContext struct {
 	TaskStore *sandbox.TaskStore
 }
 
+// applyLimitsConf 用 yaml 正数字段覆盖 base（0 表示沿用 base）。
+func applyLimitsConf(base sandbox.Limits, conf config.LimitsConf) sandbox.Limits {
+	out := base
+	if conf.CpuMs > 0 {
+		out.CPUMs = conf.CpuMs
+	}
+	if conf.ClockMs > 0 {
+		out.ClockMs = conf.ClockMs
+	}
+	if conf.MemoryKb > 0 {
+		out.MemoryKb = conf.MemoryKb
+	}
+	if conf.StackKb > 0 {
+		out.StackKb = conf.StackKb
+	}
+	if conf.OutputKb > 0 {
+		out.OutputKb = conf.OutputKb
+	}
+	if conf.Proc > 0 {
+		out.Proc = conf.Proc
+	}
+	if conf.FileSizeKb > 0 {
+		out.FileSizeKb = conf.FileSizeKb
+	}
+	return out
+}
+
 // NewServiceContext 初始化沙箱引擎、签名验签器与任务存储。
 func NewServiceContext(c config.Config) *ServiceContext {
-	lim := sandbox.DefaultLimits()
-	if c.Sandbox.DefaultLimits.CpuMs > 0 {
-		lim.CPUMs = c.Sandbox.DefaultLimits.CpuMs
-	}
-	if c.Sandbox.DefaultLimits.ClockMs > 0 {
-		lim.ClockMs = c.Sandbox.DefaultLimits.ClockMs
-	}
-	if c.Sandbox.DefaultLimits.MemoryKb > 0 {
-		lim.MemoryKb = c.Sandbox.DefaultLimits.MemoryKb
-	}
-	if c.Sandbox.DefaultLimits.StackKb > 0 {
-		lim.StackKb = c.Sandbox.DefaultLimits.StackKb
-	}
-	if c.Sandbox.DefaultLimits.OutputKb > 0 {
-		lim.OutputKb = c.Sandbox.DefaultLimits.OutputKb
-	}
-	if c.Sandbox.DefaultLimits.Proc > 0 {
-		lim.Proc = c.Sandbox.DefaultLimits.Proc
-	}
-	if c.Sandbox.DefaultLimits.FileSizeKb > 0 {
-		lim.FileSizeKb = c.Sandbox.DefaultLimits.FileSizeKb
-	}
+	lim := applyLimitsConf(sandbox.DefaultLimits(), c.Sandbox.DefaultLimits)
+	compileLim := applyLimitsConf(sandbox.DefaultCompileLimits(), c.Sandbox.CompileLimits)
 
 	cacheTTL := time.Duration(c.Sandbox.CompileCache.TTLSeconds) * time.Second
 	if cacheTTL <= 0 {
@@ -57,6 +64,7 @@ func NewServiceContext(c config.Config) *ServiceContext {
 		NetworkDefault: c.Sandbox.NetworkDefault,
 		RequireCgroup:  c.Sandbox.RequireCgroup,
 		DefaultLimits:  lim,
+		CompileLimits:  compileLim,
 		CompileCache: sandbox.CompileCacheConfig{
 			Enabled:    c.Sandbox.CompileCache.Enabled,
 			Dir:        c.Sandbox.CompileCache.Dir,

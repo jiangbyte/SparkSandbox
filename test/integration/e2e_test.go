@@ -148,6 +148,14 @@ Sandbox:
     OutputKb: 16384
     Proc: 64
     FileSizeKb: 49152
+  CompileLimits:
+    CpuMs: 60000
+    ClockMs: 120000
+    MemoryKb: 1048576
+    StackKb: 65536
+    OutputKb: 65536
+    Proc: 256
+    FileSizeKb: 524288
 Auth:
   Enabled: false
 Log:

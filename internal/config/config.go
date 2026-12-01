@@ -37,7 +37,8 @@ type SandboxConf struct {
 	RequireCgroup  bool              `json:",default=true"`
 	TaskTTLSeconds int               `json:",default=604800"` // 默认 7 天，终态后仍可查询
 	CompileCache   CompileCacheConf  `json:",optional"`
-	DefaultLimits  LimitsConf        `json:",optional"`
+	DefaultLimits  LimitsConf        `json:",optional"` // 运行步默认
+	CompileLimits  LimitsConf        `json:",optional"` // 编译步默认（与运行分离）
 }
 
 // CompileCacheConf 编译产物磁盘缓存。

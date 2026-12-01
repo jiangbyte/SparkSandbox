@@ -7,8 +7,13 @@ export PATH := $(HOME)/.goctl/cache:$(shell go env GOPATH)/bin:$(PATH)
 GOCTL ?= $(shell go env GOPATH)/bin/goctl
 BIN := $(ROOT)/bin/light-sandbox
 
+DOCKER_REG ?= registry.cn-beijing.aliyuncs.com/jiangbytecr
+IMAGE_SANDBOX ?= $(DOCKER_REG)/light-sandbox
+IMAGE_DEMO ?= $(DOCKER_REG)/light-sandbox-demo
+IMAGE_TAG ?= latest
+
 .PHONY: help tidy build test test-security test-security-verbose test-e2e \
-	run gen-api gen-rpc check-cgroup
+	run gen-api gen-rpc check-cgroup docker-build docker-push
 
 help: ## 显示可用目标
 	@awk 'BEGIN {FS = ":.*##"; printf "\nUsage:\n  make \033[36m<target>\033[0m\n\nTargets:\n"} \
@@ -44,3 +49,16 @@ gen-rpc: ## 重新生成 gRPC pb
 
 check-cgroup: ## 检查本机 cgroup 是否可用
 	bash $(ROOT)/deploy/scripts/check_cgroup.sh
+
+docker-build: ## 同时构建 light-sandbox 与 light-sandbox-demo（统一 IMAGE_TAG）
+	cd $(ROOT) && docker build --provenance=false --sbom=false \
+		-t light-sandbox:local \
+		-t $(IMAGE_SANDBOX):$(IMAGE_TAG) .
+	cd $(ROOT) && docker build --provenance=false --sbom=false -f Dockerfile.demo \
+		--build-arg BASE_IMAGE=light-sandbox:local \
+		-t light-sandbox-demo:local \
+		-t $(IMAGE_DEMO):$(IMAGE_TAG) .
+
+docker-push: ## 同时推送两个镜像（同一 IMAGE_TAG）
+	docker push $(IMAGE_SANDBOX):$(IMAGE_TAG)
+	docker push $(IMAGE_DEMO):$(IMAGE_TAG)
