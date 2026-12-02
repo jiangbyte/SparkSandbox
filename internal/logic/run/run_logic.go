@@ -26,7 +26,7 @@ func NewRunLogic(ctx context.Context, svcCtx *svc.ServiceContext) *RunLogic {
 
 // Run 同步执行用户代码/命令。
 func (l *RunLogic) Run(req *types.RunReq) (resp *types.RunResp, err error) {
-	// 1. DTO 转换（含 steps / 多测 test_cases）
+	// 1. DTO 转换（含 steps / test_case_dir）
 	runReq := logic.ToRunRequest(req)
 	// 2. 调用引擎
 	result, err := l.svcCtx.Executor.Run(l.ctx, runReq)

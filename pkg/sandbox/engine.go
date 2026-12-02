@@ -58,6 +58,15 @@ func NewEngine(cfg EngineConfig) (*Engine, error) {
 	if cfg.CompileLimits.CPUMs == 0 {
 		cfg.CompileLimits = DefaultCompileLimits()
 	}
+	if cfg.MaxTestCases <= 0 {
+		cfg.MaxTestCases = DefaultMaxTestCases
+	}
+	if cfg.TestCaseRoot == "" {
+		cfg.TestCaseRoot = filepath.Join(cfg.WorkDir, "cases")
+	}
+	if cfg.OutputRoot == "" {
+		cfg.OutputRoot = filepath.Join(cfg.WorkDir, "outputs")
+	}
 
 	cg, err := linux.DetectAndOpenCgroup(cfg.CgroupRoot)
 	if err != nil {
@@ -145,7 +154,9 @@ func (e *Engine) Run(ctx context.Context, req *RunRequest) (*RunResult, error) {
 	compileLim := e.cfg.CompileLimits
 	compileLim.Network = false
 
-	cases, err := normalizeTestCases(req)
+	// 3. 解析测点：test_case_dir 扫目录，否则单 stdin
+	multi := strings.TrimSpace(req.TestCaseDir) != ""
+	cases, err := e.resolveCases(req)
 	if err != nil {
 		return &RunResult{Status: StatusFileError, Message: err.Error(), Steps: []StepResult{}}, nil
 	}
@@ -172,7 +183,7 @@ func (e *Engine) Run(ctx context.Context, req *RunRequest) (*RunResult, error) {
 	buildSteps := origBuild
 	stepOut := make([]StepResult, 0, len(steps))
 
-	// 3. 有编译步且声明 artifacts 时先查缓存；命中则跳过真实编译
+	// 4. 有编译步且声明 artifacts 时先查缓存；命中则跳过真实编译
 	cacheKey := ""
 	cacheHit := false
 	if len(buildSteps) > 0 && len(req.Artifacts) > 0 && e.cache != nil && e.cache.Enabled() {
@@ -188,11 +199,11 @@ func (e *Engine) Run(ctx context.Context, req *RunRequest) (*RunResult, error) {
 		}
 	}
 
-	// 4. 未命中则执行编译（宽限额），成功后按 artifacts 写入缓存
+	// 5. 未命中则执行编译（宽限额），成功后按 artifacts 写入缓存
 	for i, step := range buildSteps {
 		env := append(append([]string{}, req.Env...), step.Env...)
 		env = absolutizeWorkdirEnv(env, e.runner.WorkMount)
-		raw := e.runner.RunStep(ctx, workDir, step.Command, "", env, compileStepLim)
+		raw := e.runner.RunStep(ctx, workDir, step.Command, "", "", env, compileStepLim)
 		sr := stepFromLinux(i, step.Name, false, raw)
 		if step.Name == "compile" && sr.Status == StatusNonZeroExit {
 			sr.Message = "编译失败"
@@ -206,53 +217,64 @@ func (e *Engine) Run(ctx context.Context, req *RunRequest) (*RunResult, error) {
 		_ = e.cache.Put(cacheKey, req.Language, workDir, req.Artifacts)
 	}
 
-	// 5. 运行步：按测试点执行，产出统一 StepResult（cases 至少 1 条）
+	// 6. 运行步：按测点执行；多测明细落盘，JSON 不展开 cases
 	runStep := steps[len(steps)-1]
 	runEnv := append(append([]string{}, req.Env...), runStep.Env...)
 	runEnv = absolutizeWorkdirEnv(runEnv, e.runner.WorkMount)
 	runIndex := len(steps) - 1
+
+	var absOut, relOut string
+	if multi {
+		absOut, relOut, err = e.prepareOutputDir()
+		if err != nil {
+			return &RunResult{Status: StatusFileError, Message: err.Error(), Steps: stepOut}, nil
+		}
+	}
 
 	caseResults := make([]ExecResult, 0, len(cases))
 	for _, tc := range cases {
 		if err := ctx.Err(); err != nil {
 			break
 		}
-		raw := e.runner.RunStep(ctx, workDir, runStep.Command, tc.Stdin, runEnv, runStepLim)
-		caseResults = append(caseResults, execFromLinux(tc.ID, raw))
+		raw := e.runner.RunStep(ctx, workDir, runStep.Command, tc.Stdin, tc.StdinPath, runEnv, runStepLim)
+		cr := execFromLinux(tc.ID, raw)
+		if multi {
+			if err := writeCaseOutputs(e.cfg.OutputRoot, relOut, absOut, &cr); err != nil {
+				return &RunResult{Status: StatusFileError, Message: err.Error(), Steps: stepOut}, nil
+			}
+		}
+		caseResults = append(caseResults, cr)
 		if req.StopOnFail && caseResults[len(caseResults)-1].Status != StatusAccepted {
 			break
 		}
 	}
-	runSR := aggregateRunStep(runIndex, runStep.Name, caseResults)
+
+	out := &RunResult{Steps: nil}
+	if multi {
+		casesFile, err := writeCasesJSONL(absOut, relOut, caseResults)
+		if err != nil {
+			return &RunResult{Status: StatusFileError, Message: err.Error(), Steps: stepOut}, nil
+		}
+		runSR := aggregateRunStep(runIndex, runStep.Name, caseResults, true)
+		stepOut = append(stepOut, runSR)
+		out.Status = runSR.Status
+		out.Message = runSR.Message
+		out.CaseCount = len(cases)
+		out.CaseFinished = len(caseResults)
+		out.CasesFile = casesFile
+		out.OutputDir = relOut
+		out.Steps = stepOut
+		return out, nil
+	}
+
+	runSR := aggregateRunStep(runIndex, runStep.Name, caseResults, false)
 	stepOut = append(stepOut, runSR)
 	return &RunResult{Status: runSR.Status, Message: runSR.Message, Steps: stepOut}, nil
 }
 
-// normalizeTestCases 归一化测试点：优先 test_cases，否则退回单 stdin。
-func normalizeTestCases(req *RunRequest) ([]TestCase, error) {
-	if req == nil {
-		return nil, fmt.Errorf("空请求")
-	}
-	if len(req.TestCases) > 0 {
-		if len(req.TestCases) > MaxTestCases {
-			return nil, fmt.Errorf("测试点过多，最多 %d 个", MaxTestCases)
-		}
-		out := make([]TestCase, 0, len(req.TestCases))
-		for i, tc := range req.TestCases {
-			id := strings.TrimSpace(tc.ID)
-			if id == "" {
-				id = fmt.Sprintf("%d", i+1)
-			}
-			out = append(out, TestCase{ID: id, Stdin: tc.Stdin})
-		}
-		return out, nil
-	}
-	return []TestCase{{ID: "1", Stdin: req.Stdin}}, nil
-}
-
 // aggregateRunStep 将测点列表汇聚为运行步 StepResult（平铺计量 + cases）。
-// 只做资源/执行态汇聚，不写判题结论；对错由业务系统自行判定。
-func aggregateRunStep(index int, name string, cases []ExecResult) StepResult {
+// multiFile：多测落盘模式，cases 恒为 [] 且不把 stdout 填进平铺字段。
+func aggregateRunStep(index int, name string, cases []ExecResult, multiFile bool) StepResult {
 	if name == "" {
 		name = "run"
 	}
@@ -263,7 +285,7 @@ func aggregateRunStep(index int, name string, cases []ExecResult) StepResult {
 			Cases: []ExecResult{},
 		}
 	}
-	if len(cases) == 1 {
+	if !multiFile && len(cases) == 1 {
 		c := cases[0]
 		return StepResult{
 			Index: index, Name: name, Cached: false,
@@ -276,9 +298,12 @@ func aggregateRunStep(index int, name string, cases []ExecResult) StepResult {
 	// 1. 初始化平铺字段；执行态默认 Accepted，遇首个非 Accepted 子任务则覆盖
 	out := StepResult{
 		Index: index, Name: name, Cached: false,
-		Status: StatusAccepted, Cases: cases,
+		Status: StatusAccepted, Cases: []ExecResult{},
 	}
-	// 2. 汇聚 CPU/内存峰值、墙钟求和、OOM；透传首个异常子任务的 exit/IO/message（不改写文案）
+	if !multiFile {
+		out.Cases = cases
+	}
+	// 2. 汇聚 CPU/内存峰值、墙钟求和、OOM；透传首个异常子任务的 exit/message
 	for _, c := range cases {
 		if c.TimeMs > out.TimeMs {
 			out.TimeMs = c.TimeMs
@@ -294,13 +319,15 @@ func aggregateRunStep(index int, name string, cases []ExecResult) StepResult {
 			out.Status = c.Status
 			out.ExitCode = c.ExitCode
 			out.Signal = c.Signal
-			out.Stdout = c.Stdout
-			out.Stderr = c.Stderr
 			out.Message = c.Message
+			if !multiFile {
+				out.Stdout = c.Stdout
+				out.Stderr = c.Stderr
+			}
 		}
 	}
-	// 3. 全部正常结束时，stdout/stderr 取首个非空，便于扫一眼；message 保持空（不做判题表述）
-	if out.Status == StatusAccepted {
+	// 3. 非落盘且全部正常时，stdout/stderr 取首个非空便于扫一眼
+	if !multiFile && out.Status == StatusAccepted {
 		for _, c := range cases {
 			if out.Stdout == "" && c.Stdout != "" {
 				out.Stdout = c.Stdout

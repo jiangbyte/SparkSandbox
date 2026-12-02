@@ -74,7 +74,8 @@ func (r *Runner) CleanupWorkdir(dir string) {
 }
 
 // RunStep 在沙箱中执行单步，并合并 cgroup + rusage 计量。
-func (r *Runner) RunStep(ctx context.Context, workDir string, command []string, stdin string, env []string, lim Limits) Result {
+// stdinFile 非空时优先从文件读标准输入（多测点路径）；否则使用 stdin 字符串。
+func (r *Runner) RunStep(ctx context.Context, workDir string, command []string, stdin string, stdinFile string, env []string, lim Limits) Result {
 	if len(command) == 0 {
 		return Result{Status: StatusFileError, Message: "空命令"}
 	}
@@ -141,7 +142,16 @@ func (r *Runner) RunStep(ctx context.Context, workDir string, command []string, 
 	cmd := exec.Command(r.SelfPath)
 	cmd.Dir = absWork
 	cmd.Env = []string{envBootstrap + "=1", envConfig + "=" + cfgPath}
-	cmd.Stdin = strings.NewReader(stdin)
+	if stdinFile != "" {
+		inFile, err := os.Open(stdinFile)
+		if err != nil {
+			return Result{Status: StatusFileError, Message: "打开测点输入失败"}
+		}
+		defer inFile.Close()
+		cmd.Stdin = inFile
+	} else {
+		cmd.Stdin = strings.NewReader(stdin)
+	}
 	cmd.Stdout = stdoutW
 	cmd.Stderr = stderrW
 

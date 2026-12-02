@@ -31,6 +31,9 @@ Sandbox:
   NetworkDefault: false
   RequireCgroup: true
   TaskTTLSeconds: 604800   # 7 天；终态后仍可按 task_id 查询，到期再 GC
+  MaxTestCases: 2048
+  TestCaseRoot: ""           # 空则 WorkDir/cases；运维 rsync/NFS 同步测点
+  OutputRoot: ""             # 空则 WorkDir/outputs；多测结果落盘
   CompileCache:
     Enabled: true
     TTLSeconds: 604800   # 7 天

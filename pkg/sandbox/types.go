@@ -19,13 +19,13 @@ const (
 
 // Limits 单次执行的资源上限。
 type Limits struct {
-	CPUMs     int64 `json:"cpu_ms"`
-	ClockMs   int64 `json:"clock_ms"`
-	MemoryKb  int64 `json:"memory_kb"`
-	StackKb   int64 `json:"stack_kb"`
-	OutputKb  int64 `json:"output_kb"`
-	Proc      int64 `json:"proc"`
-	Network   bool  `json:"network"`
+	CPUMs      int64 `json:"cpu_ms"`
+	ClockMs    int64 `json:"clock_ms"`
+	MemoryKb   int64 `json:"memory_kb"`
+	StackKb    int64 `json:"stack_kb"`
+	OutputKb   int64 `json:"output_kb"`
+	Proc       int64 `json:"proc"`
+	Network    bool  `json:"network"`
 	FileSizeKb int64 `json:"file_size_kb"`
 }
 
@@ -35,10 +35,11 @@ type FileContent struct {
 	Content []byte `json:"content"`
 }
 
-// TestCase 单个测试点输入（OJ 多测：编译一次，按点多次运行）。
-type TestCase struct {
-	ID    string `json:"id,omitempty"`
-	Stdin string `json:"stdin"`
+// resolvedCase 引擎内部测点：多测来自目录文件，单测来自 stdin 字符串。
+type resolvedCase struct {
+	ID        string
+	Stdin     string // 单测内联；多测为空
+	StdinPath string // 多测绝对路径；单测为空
 }
 
 // RunRequest 一次同步执行请求：files + steps（最后一步运行，前面编译）。
@@ -47,8 +48,8 @@ type RunRequest struct {
 	Files       []FileContent `json:"files,omitempty"`
 	Steps       []Step        `json:"steps"`
 	Artifacts   []string      `json:"artifacts,omitempty"` // 编译成功后写入缓存的相对路径
-	Stdin       string        `json:"stdin,omitempty"` // 无 test_cases 时作为唯一测点输入；两者同传以 test_cases 为准
-	TestCases   []TestCase    `json:"test_cases,omitempty"`
+	Stdin       string        `json:"stdin,omitempty"`    // 无 test_case_dir 时作为唯一测点输入
+	TestCaseDir string        `json:"test_case_dir,omitempty"` // 相对 TestCaseRoot；多测唯一入口
 	StopOnFail  bool          `json:"stop_on_fail,omitempty"`
 	Env         []string      `json:"env,omitempty"`
 	Limits      Limits        `json:"limits"`
@@ -65,6 +66,23 @@ type ExecResult struct {
 	MemoryKb   int64  `json:"memory_kb"`
 	Stdout     string `json:"stdout"`
 	Stderr     string `json:"stderr"`
+	Message    string `json:"message"`
+	OOMKilled  bool   `json:"oom_killed"`
+	StdoutFile string `json:"stdout_file,omitempty"` // 相对 OutputRoot；多测落盘
+	StderrFile string `json:"stderr_file,omitempty"`
+}
+
+// caseFileRecord 写入 cases.jsonl 的一行（不含 stdout/stderr 正文）。
+type caseFileRecord struct {
+	ID         string `json:"id"`
+	Status     Status `json:"status"`
+	ExitCode   int    `json:"exit_code"`
+	Signal     int    `json:"signal"`
+	TimeMs     int64  `json:"time_ms"`
+	WallTimeMs int64  `json:"wall_time_ms"`
+	MemoryKb   int64  `json:"memory_kb"`
+	StdoutFile string `json:"stdout_file"`
+	StderrFile string `json:"stderr_file"`
 	Message    string `json:"message"`
 	OOMKilled  bool   `json:"oom_killed"`
 }
@@ -84,18 +102,22 @@ type StepResult struct {
 	Stderr     string       `json:"stderr"`
 	Message    string       `json:"message"`
 	OOMKilled  bool         `json:"oom_killed"`
-	Cases      []ExecResult `json:"cases"` // 永远非 null；编译步为空，运行步至少 1 条
+	Cases      []ExecResult `json:"cases"` // 永远非 null；编译步为空；多测运行为 []；单测 1 条
 }
 
 // RunResult 一次请求的流水线结论；计量只在 steps[]。
 type RunResult struct {
-	Status  Status       `json:"status"`
-	Message string       `json:"message"`
-	Steps   []StepResult `json:"steps"`
+	Status       Status       `json:"status"`
+	Message      string       `json:"message"`
+	CaseCount    int          `json:"case_count,omitempty"`    // 多测：目录发现的总数
+	CaseFinished int          `json:"case_finished,omitempty"` // 多测：实际跑完数
+	CasesFile    string       `json:"cases_file,omitempty"`    // 相对 OutputRoot
+	OutputDir    string       `json:"output_dir,omitempty"`    // 相对 OutputRoot
+	Steps        []StepResult `json:"steps"`
 }
 
-// MaxTestCases 单次请求最多测试点数，防止滥用。
-const MaxTestCases = 64
+// DefaultMaxTestCases 未配置时的测点上限。
+const DefaultMaxTestCases = 2048
 
 // EngineConfig 执行引擎配置。
 type EngineConfig struct {
@@ -108,11 +130,14 @@ type EngineConfig struct {
 	RequireCgroup   bool
 	TaskTTL         time.Duration
 	DefaultLimits   Limits // 运行步默认限额；请求 limits 覆盖
-	CompileLimits   Limits // 编译步限额（与运行分离，避免 OJ 题限卡死编译）
+	CompileLimits   Limits // 编译步限额（与运行分离，避免过紧题限卡死编译）
 	RunAsUID        int
 	RunAsGID        int
 	SelfPath        string // 可选：沙箱引导可执行文件，默认 os.Executable
 	CompileCache    CompileCacheConfig
+	TestCaseRoot    string // 运维同步的测点根目录
+	OutputRoot      string // 多测结果落盘根目录
+	MaxTestCases    int    // 单次多测上限；<=0 用 DefaultMaxTestCases
 }
 
 // DefaultLimits 返回运行步安全默认限额。

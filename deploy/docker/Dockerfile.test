@@ -1,4 +1,4 @@
-# 测试镜像：含源码与工具链，用于 privileged 下跑 security/e2e/OJ/LLM
+# 测试镜像：含源码与工具链，用于 privileged 下跑 security/e2e
 ARG GOPROXY=https://proxy.golang.org,direct
 FROM golang:latest
 ARG GOPROXY

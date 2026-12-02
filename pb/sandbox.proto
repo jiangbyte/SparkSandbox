@@ -25,11 +25,6 @@ message Step {
   repeated string env = 3;
 }
 
-message TestCase {
-  string id = 1;
-  string stdin = 2;
-}
-
 message ExecResult {
   string id = 1;
   string status = 2;
@@ -69,7 +64,7 @@ message RunRequest {
   string stdin = 5;
   repeated string env = 6;
   Limits limits = 7;
-  repeated TestCase test_cases = 8;
+  string test_case_dir = 8;
   bool stop_on_fail = 9;
 }
 
@@ -77,6 +72,10 @@ message RunResponse {
   string status = 1;
   string message = 2;
   repeated StepResult steps = 3;
+  int32 case_count = 4;
+  int32 case_finished = 5;
+  string cases_file = 6;
+  string output_dir = 7;
 }
 
 message SubmitRequest {
@@ -87,7 +86,7 @@ message SubmitRequest {
   string stdin = 5;
   repeated string env = 6;
   Limits limits = 7;
-  repeated TestCase test_cases = 8;
+  string test_case_dir = 8;
   bool stop_on_fail = 9;
 }
 

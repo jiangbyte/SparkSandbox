@@ -34,7 +34,7 @@ test-security: build ## 安全回归（需 Linux + 可写 cgroup）
 test-security-verbose: build ## 安全回归（详细输出）
 	cd $(ROOT) && LIGHT_SANDBOX_BIN=$(BIN) go test ./test/security/ -count=1 -timeout 120s -v
 
-test-e2e: build ## 真实 HTTP/gRPC + 多语言 + OJ/LLM 场景联调（可与 security 并行）
+test-e2e: build ## 真实 HTTP/gRPC + 多语言 + 多测场景联调（可与 security 并行）
 	cd $(ROOT) && LIGHT_SANDBOX_BIN=$(BIN) go test ./test/security/ ./test/integration/ -count=1 -timeout 400s -v
 
 run: build ## 启动服务（etc/sandbox.yaml）

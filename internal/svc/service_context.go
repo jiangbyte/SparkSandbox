@@ -55,6 +55,14 @@ func NewServiceContext(c config.Config) *ServiceContext {
 	if cacheTTL <= 0 {
 		cacheTTL = 7 * 24 * time.Hour
 	}
+	testCaseRoot := c.Sandbox.TestCaseRoot
+	if testCaseRoot == "" {
+		testCaseRoot = c.Sandbox.WorkDir + "/cases"
+	}
+	outputRoot := c.Sandbox.OutputRoot
+	if outputRoot == "" {
+		outputRoot = c.Sandbox.WorkDir + "/outputs"
+	}
 	eng, err := sandbox.NewEngine(sandbox.EngineConfig{
 		PoolSize:       c.Sandbox.PoolSize,
 		MaxConcurrent:  c.Sandbox.MaxConcurrent,
@@ -65,6 +73,9 @@ func NewServiceContext(c config.Config) *ServiceContext {
 		RequireCgroup:  c.Sandbox.RequireCgroup,
 		DefaultLimits:  lim,
 		CompileLimits:  compileLim,
+		MaxTestCases:   c.Sandbox.MaxTestCases,
+		TestCaseRoot:   testCaseRoot,
+		OutputRoot:     outputRoot,
 		CompileCache: sandbox.CompileCacheConfig{
 			Enabled:    c.Sandbox.CompileCache.Enabled,
 			Dir:        c.Sandbox.CompileCache.Dir,

@@ -623,18 +623,11 @@
               <option value="go">Go</option>
             </select>
           </div>
-          <div class="field field-mode">
-            <label>测例模式</label>
-            <div class="mode-row">
-              <label class="radio"><input type="radio" name="caseMode" value="single" checked /> 单测</label>
-              <label class="radio"><input type="radio" name="caseMode" value="multi" /> 多测</label>
-            </div>
-          </div>
           <div class="actions">
             <button type="button" class="btn-primary" id="btnRun">运行</button>
             <button type="button" class="btn-default" id="btnReset">重置模板</button>
           </div>
-          <span class="hint">单测 → stdin（run.cases 恒 1 条）· 多测 → test_cases（编译一次按点跑）· 响应统一 steps[]</span>
+          <span class="hint">Demo 仅演示单测 stdin；大规模多测请用 test_case_dir（运维同步目录），见 README</span>
         </div>
 
         <div class="field field-stack">
@@ -643,13 +636,8 @@
         </div>
 
         <div class="field input-pane" id="paneSingle">
-          <label for="stdin">单测 stdin</label>
+          <label for="stdin">stdin</label>
           <textarea id="stdin" spellcheck="false" placeholder="写入请求 stdin；运行步 cases 固定 1 条"></textarea>
-        </div>
-
-        <div class="field input-pane" id="paneMulti" hidden>
-          <label for="testCases">多测 test_cases（每行一个 stdin）</label>
-          <textarea id="testCases" spellcheck="false" placeholder="1 2&#10;3 4&#10;100 1"></textarea>
         </div>
 
         <div class="limits">
@@ -700,7 +688,7 @@
   <footer class="footer">镜像内置 gcc / g++ / Go。生产请使用带鉴权的 light-sandbox 镜像。</footer>
 
   <script>
-    // 各语言：单测 / 多测模板齐全（编译步走服务端 CompileLimits）
+    // 各语言单测模板（编译步走服务端 CompileLimits）
     const TEMPLATES = {
       c: {
         code:
@@ -712,8 +700,7 @@
           '  }\n' +
           '  return 0;\n' +
           '}\n',
-        single: { stdin: '1 2\n' },
-        multi: { testCases: '1 2\n10 20\n100 1\n' },
+        stdin: '1 2\n',
         limits: { cpuMs: 1000, clockMs: 3000, memoryKb: 262144, outputKb: 16384, proc: 64 },
       },
       cpp: {
@@ -726,8 +713,7 @@
           '  }\n' +
           '  return 0;\n' +
           '}\n',
-        single: { stdin: '3 4\n' },
-        multi: { testCases: '1 2\n3 4\n100 200\n' },
+        stdin: '3 4\n',
         limits: { cpuMs: 2000, clockMs: 5000, memoryKb: 262144, outputKb: 16384, proc: 64 },
       },
       go: {
@@ -739,24 +725,12 @@
           '    fmt.Println(a + b)\n' +
           '  }\n' +
           '}\n',
-        single: { stdin: '10 32\n' },
-        multi: { testCases: '1 1\n2 3\n10 32\n' },
+        stdin: '10 32\n',
         limits: { cpuMs: 3000, clockMs: 5000, memoryKb: 524288, outputKb: 16384, proc: 128 },
       },
     };
 
     const el = (id) => document.getElementById(id);
-
-    function caseMode() {
-      const checked = document.querySelector('input[name="caseMode"]:checked');
-      return checked && checked.value === 'multi' ? 'multi' : 'single';
-    }
-
-    function syncModePanes() {
-      const multi = caseMode() === 'multi';
-      el('paneSingle').hidden = multi;
-      el('paneMulti').hidden = !multi;
-    }
 
     function applyLimits(lim) {
       el('cpuMs').value = lim.cpuMs;
@@ -766,32 +740,16 @@
       el('proc').value = lim.proc;
     }
 
-    // 按语言填充源码与单测/多测两套输入（两侧都写好，随模式切换展示）
     function applyTemplate(lang) {
       const t = TEMPLATES[lang] || TEMPLATES.c;
       el('code').value = t.code;
-      el('stdin').value = (t.single && t.single.stdin) || '';
-      el('testCases').value = (t.multi && t.multi.testCases) || '';
+      el('stdin').value = t.stdin || '';
       applyLimits(t.limits);
-      syncModePanes();
-    }
-
-    // 多测：非空行 → test_cases
-    function parseTestCases() {
-      const raw = (el('testCases').value || '').replace(/\r\n/g, '\n');
-      const lines = raw.split('\n').filter(function (line) {
-        return line.trim() !== '';
-      });
-      if (lines.length === 0) return null;
-      return lines.map(function (line, i) {
-        return { id: String(i + 1), stdin: line.endsWith('\n') ? line : line + '\n' };
-      });
     }
 
     function buildPayload() {
       const lang = el('lang').value;
       const code = el('code').value;
-      const mode = caseMode();
       const limits = {
         cpu_ms: Number(el('cpuMs').value) || 1000,
         clock_ms: Number(el('clockMs').value) || 3000,
@@ -846,16 +804,7 @@
           limits,
         };
       }
-
-      if (mode === 'multi') {
-        const cases = parseTestCases();
-        if (!cases || cases.length === 0) {
-          throw new Error('多测模式请至少填写一行 test_cases');
-        }
-        payload.test_cases = cases;
-      } else {
-        payload.stdin = el('stdin').value;
-      }
+      payload.stdin = el('stdin').value;
       return payload;
     }
 
@@ -1071,11 +1020,6 @@
 
     el('lang').addEventListener('change', function () {
       applyTemplate(el('lang').value);
-    });
-    document.querySelectorAll('input[name="caseMode"]').forEach(function (node) {
-      node.addEventListener('change', function () {
-        syncModePanes();
-      });
     });
     el('btnReset').addEventListener('click', function () {
       applyTemplate(el('lang').value);

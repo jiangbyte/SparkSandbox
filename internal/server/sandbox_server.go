@@ -37,15 +37,15 @@ func (s *SandboxServer) Submit(_ context.Context, in *pb.SubmitRequest) (*pb.Sub
 		return nil, status.Error(codes.InvalidArgument, "空请求")
 	}
 	req := fromPBRun(&pb.RunRequest{
-		Language:   in.Language,
-		Files:      in.Files,
-		Steps:      in.Steps,
-		Artifacts:  in.Artifacts,
-		Stdin:      in.Stdin,
-		Env:        in.Env,
-		Limits:     in.Limits,
-		TestCases:  in.TestCases,
-		StopOnFail: in.StopOnFail,
+		Language:    in.Language,
+		Files:       in.Files,
+		Steps:       in.Steps,
+		Artifacts:   in.Artifacts,
+		Stdin:       in.Stdin,
+		Env:         in.Env,
+		Limits:      in.Limits,
+		TestCaseDir: in.TestCaseDir,
+		StopOnFail:  in.StopOnFail,
 	})
 	t, err := s.svcCtx.TaskStore.Submit(req)
 	if err != nil {
@@ -104,10 +104,6 @@ func fromPBRun(in *pb.RunRequest) *sandbox.RunRequest {
 			Env:     append([]string{}, s.Env...),
 		})
 	}
-	cases := make([]types.TestCase, 0, len(in.TestCases))
-	for _, tc := range in.TestCases {
-		cases = append(cases, types.TestCase{Id: tc.Id, Stdin: tc.Stdin})
-	}
 	lim := types.Limits{}
 	if in.Limits != nil {
 		lim = types.Limits{
@@ -122,15 +118,15 @@ func fromPBRun(in *pb.RunRequest) *sandbox.RunRequest {
 		}
 	}
 	return logic.ToRunRequest(&types.RunReq{
-		Language:   in.Language,
-		Files:      files,
-		Steps:      steps,
-		Artifacts:  append([]string{}, in.Artifacts...),
-		Stdin:      in.Stdin,
-		TestCases:  cases,
-		StopOnFail: in.StopOnFail,
-		Env:        in.Env,
-		Limits:     lim,
+		Language:    in.Language,
+		Files:       files,
+		Steps:       steps,
+		Artifacts:   append([]string{}, in.Artifacts...),
+		Stdin:       in.Stdin,
+		TestCaseDir: in.TestCaseDir,
+		StopOnFail:  in.StopOnFail,
+		Env:         in.Env,
+		Limits:      lim,
 	})
 }
 
@@ -161,9 +157,13 @@ func toPBRun(r *sandbox.RunResult) *pb.RunResponse {
 		})
 	}
 	return &pb.RunResponse{
-		Status:  string(r.Status),
-		Message: r.Message,
-		Steps:   steps,
+		Status:       string(r.Status),
+		Message:      r.Message,
+		Steps:        steps,
+		CaseCount:    int32(r.CaseCount),
+		CaseFinished: int32(r.CaseFinished),
+		CasesFile:    r.CasesFile,
+		OutputDir:    r.OutputDir,
 	}
 }
 

@@ -25,8 +25,9 @@ import (
 
 // 本包 e2e 服务地址：TestMain 分配临时端口/workdir，避免与其它包并发抢 8888/cgroup。
 var (
-	httpBase string
-	grpcAddr string
+	httpBase       string
+	grpcAddr       string
+	sandboxWorkDir string // TestCaseRoot=WorkDir/cases，OutputRoot=WorkDir/outputs
 )
 
 type envelope struct {
@@ -68,11 +69,15 @@ type stepResp struct {
 	Cases      []execResp `json:"cases"`
 }
 
-// runResp 仅 status + message + steps（无顶层计量双写）。
+// runResp 流水线结论；多测另含 case 汇总与落盘路径。
 type runResp struct {
-	Status  string     `json:"status"`
-	Message string     `json:"message"`
-	Steps   []stepResp `json:"steps"`
+	Status       string     `json:"status"`
+	Message      string     `json:"message"`
+	CaseCount    int        `json:"case_count"`
+	CaseFinished int        `json:"case_finished"`
+	CasesFile    string     `json:"cases_file"`
+	OutputDir    string     `json:"output_dir"`
+	Steps        []stepResp `json:"steps"`
 }
 
 func pickFreePort() (int, error) {
@@ -186,6 +191,7 @@ Log:
 
 	httpBase = fmt.Sprintf("http://127.0.0.1:%d", httpPort)
 	grpcAddr = fmt.Sprintf("127.0.0.1:%d", grpcPort)
+	sandboxWorkDir = workDir
 
 	cmd := exec.Command(bin, "-f", cfgPath)
 	cmd.Env = os.Environ()

@@ -25,19 +25,15 @@ func ToRunRequest(req *types.RunReq) *sandbox.RunRequest {
 			Env:     append([]string{}, s.Env...),
 		})
 	}
-	cases := make([]sandbox.TestCase, 0, len(req.TestCases))
-	for _, tc := range req.TestCases {
-		cases = append(cases, sandbox.TestCase{ID: tc.Id, Stdin: tc.Stdin})
-	}
 	return &sandbox.RunRequest{
-		Language:   req.Language,
-		Files:      outFiles,
-		Steps:      steps,
-		Artifacts:  append([]string{}, req.Artifacts...),
-		Stdin:      req.Stdin,
-		TestCases:  cases,
-		StopOnFail: req.StopOnFail,
-		Env:        req.Env,
+		Language:    req.Language,
+		Files:       outFiles,
+		Steps:       steps,
+		Artifacts:   append([]string{}, req.Artifacts...),
+		Stdin:       req.Stdin,
+		TestCaseDir: req.TestCaseDir,
+		StopOnFail:  req.StopOnFail,
+		Env:         req.Env,
 		Limits: sandbox.Limits{
 			CPUMs:      req.Limits.CpuMs,
 			ClockMs:    req.Limits.ClockMs,
@@ -57,15 +53,15 @@ func SubmitToRunRequest(req *types.SubmitReq) *sandbox.RunRequest {
 		return &sandbox.RunRequest{}
 	}
 	return ToRunRequest(&types.RunReq{
-		Language:   req.Language,
-		Files:      req.Files,
-		Steps:      req.Steps,
-		Artifacts:  req.Artifacts,
-		Stdin:      req.Stdin,
-		TestCases:  req.TestCases,
-		StopOnFail: req.StopOnFail,
-		Env:        req.Env,
-		Limits:     req.Limits,
+		Language:    req.Language,
+		Files:       req.Files,
+		Steps:       req.Steps,
+		Artifacts:   req.Artifacts,
+		Stdin:       req.Stdin,
+		TestCaseDir: req.TestCaseDir,
+		StopOnFail:  req.StopOnFail,
+		Env:         req.Env,
+		Limits:      req.Limits,
 	})
 }
 
@@ -104,9 +100,13 @@ func ToRunResp(r *sandbox.RunResult) *types.RunResp {
 		steps = []types.StepResult{}
 	}
 	return &types.RunResp{
-		Status:  string(r.Status),
-		Message: r.Message,
-		Steps:   steps,
+		Status:       string(r.Status),
+		Message:      r.Message,
+		CaseCount:    r.CaseCount,
+		CaseFinished: r.CaseFinished,
+		CasesFile:    r.CasesFile,
+		OutputDir:    r.OutputDir,
+		Steps:        steps,
 	}
 }
 

@@ -31,6 +31,9 @@ Sandbox:
   NetworkDefault: false
   RequireCgroup: true
   TaskTTLSeconds: 604800
+  MaxTestCases: 2048
+  TestCaseRoot: ""
+  OutputRoot: ""
   CompileCache:
     Enabled: true
     TTLSeconds: 604800

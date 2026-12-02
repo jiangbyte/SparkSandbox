@@ -28,17 +28,20 @@ type Toggle struct {
 
 // SandboxConf 执行引擎配置。
 type SandboxConf struct {
-	PoolSize       int               `json:",default=4"`
-	MaxConcurrent  int               `json:",default=8"`
-	WorkDir        string            `json:",default=/var/tmp/light-sandbox"`
-	CgroupRoot     string            `json:",optional"`
-	Seccomp        bool              `json:",default=true"`
-	NetworkDefault bool              `json:",default=false"`
-	RequireCgroup  bool              `json:",default=true"`
-	TaskTTLSeconds int               `json:",default=604800"` // 默认 7 天，终态后仍可查询
-	CompileCache   CompileCacheConf  `json:",optional"`
-	DefaultLimits  LimitsConf        `json:",optional"` // 运行步默认
-	CompileLimits  LimitsConf        `json:",optional"` // 编译步默认（与运行分离）
+	PoolSize       int              `json:",default=4"`
+	MaxConcurrent  int              `json:",default=8"`
+	WorkDir        string           `json:",default=/var/tmp/light-sandbox"`
+	CgroupRoot     string           `json:",optional"`
+	Seccomp        bool             `json:",default=true"`
+	NetworkDefault bool             `json:",default=false"`
+	RequireCgroup  bool             `json:",default=true"`
+	TaskTTLSeconds int              `json:",default=604800"` // 默认 7 天，终态后仍可查询
+	CompileCache   CompileCacheConf `json:",optional"`
+	DefaultLimits  LimitsConf       `json:",optional"` // 运行步默认
+	CompileLimits  LimitsConf       `json:",optional"` // 编译步默认（与运行分离）
+	MaxTestCases   int              `json:",default=2048"` // 单次多测上限
+	TestCaseRoot   string           `json:",optional"`     // 运维同步测点根；空则 WorkDir/cases
+	OutputRoot     string           `json:",optional"`     // 多测结果落盘根；空则 WorkDir/outputs
 }
 
 // CompileCacheConf 编译产物磁盘缓存。
@@ -117,6 +120,9 @@ func (c *Config) Validate() error {
 	}
 	if c.Sandbox.CompileCache.TTLSeconds < 0 || c.Sandbox.CompileCache.MaxEntries < 0 {
 		return fmt.Errorf("CompileCache TTL/MaxEntries 非法")
+	}
+	if c.Sandbox.MaxTestCases < 0 {
+		return fmt.Errorf("Sandbox.MaxTestCases 非法")
 	}
 	return nil
 }

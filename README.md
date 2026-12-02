@@ -4,7 +4,7 @@
 
 **基于 go-zero 的 Linux 代码沙箱**
 
-OJ 判题 · LLM 代码执行 · HTTP + gRPC 单二进制
+Linux 代码沙箱 · HTTP + gRPC 单二进制
 
 > 本仓库 `main` 为 Go 重写版。旧版（Python 编排 + C++ 引擎 FastAPI 服务）保留在 [`py-version`](https://github.com/jiangfolio/light-sandbox/tree/py-version) 分支，仅供参考，不再作为默认开发线。
 
@@ -26,7 +26,7 @@ OJ 判题 · LLM 代码执行 · HTTP + gRPC 单二进制
 | 双协议 | HTTP `/api/v1/*` + gRPC `sandbox.Sandbox`，同一引擎 |
 | 同步 / 异步 | `POST /run` 同步；`POST /tasks` 轮询（默认保留 7 天可查）；终态按 yaml `Callbacks` 并行推送 |
 | 多语言 | 无语言硬编码；请求传 `files` + `steps`（镜像内置 gcc/g++/go） |
-| 多测点 | `test_cases` 编译一次、按点运行；`stop_on_fail` 可短路 |
+| 多测点 | `test_case_dir` 指向运维同步目录；编译一次按点跑，明细落盘；`stop_on_fail` 可短路 |
 | 编译缓存 | 按语言/编译命令/源码哈希复用产物；默认 TTL 7 天，yaml 可配 |
 | 签名鉴权 | 出入站统一类微信 HMAC；入站 `Auth.AccessKeys`，出站 `Callback` 独立密钥；禁 Bearer |
 | 可观测 | Prometheus 指标；统一 JSON 包络；请求体上限 / 超时可配 |
@@ -51,7 +51,7 @@ OJ 判题 · LLM 代码执行 · HTTP + gRPC 单二进制
 ├── deploy/           Docker / cgroup 检查脚本
 └── test/
     ├── security/     安全回归（交付必过）
-    └── integration/  HTTP/gRPC · OJ/LLM · 鉴权回调 e2e
+    └── integration/  HTTP/gRPC · 多测 · 鉴权回调 e2e
 ```
 
 ## 环境要求
@@ -161,7 +161,7 @@ HTTP JSON 字段名与下表一致；gRPC 为同义 snake_case（见 [`pb/sandbo
 
 #### `Limits`（**运行步**资源限额；`0` / 省略表示用服务端 `DefaultLimits`）
 
-编译步（`steps` 除最后一步外）**不使用**请求里的 `limits`，而使用 yaml `Sandbox.CompileLimits`（默认更宽：60s CPU / 120s 墙钟 / 1GiB / 256 进程等），避免 OJ 题限把 `gcc`/`go build` 卡死。编译仍走命名空间 + seccomp + 默认禁网。
+编译步（`steps` 除最后一步外）**不使用**请求里的 `limits`，而使用 yaml `Sandbox.CompileLimits`（默认更宽：60s CPU / 120s 墙钟 / 1GiB / 256 进程等），避免过紧的运行题限把 `gcc`/`go build` 卡死。编译仍走命名空间 + seccomp + 默认禁网。
 
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
@@ -181,34 +181,42 @@ HTTP JSON 字段名与下表一致；gRPC 为同义 snake_case（见 [`pb/sandbo
 | `path` | string | 是 | 相对工作目录的路径 |
 | `content` | string / bytes | 是 | 文件内容 |
 
-#### `TestCase`
+#### 多测点（`test_case_dir`）
 
-| 字段 | 类型 | 必填 | 说明 |
-| --- | --- | --- | --- |
-| `id` | string | 否 | 测点 ID，回写到 `cases[].id` |
-| `stdin` | string | 否 | 该测点标准输入 |
+运维将测点同步到节点 `Sandbox.TestCaseRoot`（默认 `WorkDir/cases`），请求只传相对路径目录，**不传**上千条清单：
 
-单次请求最多 **64** 个测点。若同时传 `stdin` 与 `test_cases`，以 `test_cases` 为准。
+```text
+TestCaseRoot/contest-a/p100/
+  info.json   # 可选
+  1.in
+  2.in
+```
+
+- 有 `info.json`：按 `cases[].id` + `input` 顺序跑。
+- 无则：扫 `{数字}.in` 与其余 `*.in`，按数字序再名字序；`id` 为去后缀文件名。
+- 上限：`Sandbox.MaxTestCases`（默认 2048）。
+- 明细写入 `Sandbox.OutputRoot`（默认 `WorkDir/outputs`）：`{output_dir}/cases.jsonl` 与各点 `*.stdout` / `*.stderr`。
 
 #### 响应结构（统一 `steps[]`，无顶层计量）
 
-`RunResult` 只有流水线结论与逐步结果；计量全部在 `steps[i]`，**任意一步字段集完全一致**，业务只需一套 `StepResult` / `ExecResult` 解析。
+`RunResult`：流水线结论 + 逐步结果；多测另带汇总字段。计量在 `steps[i]`。
 
-沙箱**不做判题**：多测只汇聚资源与各点执行态（`cases[]`），不会写「全部通过」之类结论；对错由业务系统根据 stdout / status 自行判定。
+沙箱**不做判题**：对错由业务根据落盘 stdout / status 自行判定。
 
 ```text
-RunResult:  status, message, steps[]
+RunResult:  status, message, steps[],
+            case_count?, case_finished?, cases_file?, output_dir?   # 仅多测
 StepResult: index, name, cached, + ExecResult 同名字段平铺, cases[]
 ExecResult: id, status, exit_code, signal, time_ms, wall_time_ms,
             memory_kb, stdout, stderr, message, oom_killed
 ```
 
-| 场景 | step 平铺计量 | `cases` |
-| --- | --- | --- |
-| 编译 / 非最后一步 | 该次执行实测 | 恒为 `[]` |
-| 编译缓存命中 | 全 0，`status=Accepted`，`cached=true` | `[]` |
-| 单测运行（仅 stdin） | 该次运行实测 | **固定 1 条**（`id` 默认 `"1"`），与平铺一致 |
-| 多测运行 | 各 case 汇总（CPU/内存峰值、墙钟求和） | N 条完整 `ExecResult` |
+| 场景 | step 平铺计量 | `cases` | 其它 |
+| --- | --- | --- | --- |
+| 编译 / 非最后一步 | 该次执行实测 | 恒为 `[]` | |
+| 编译缓存命中 | 全 0，`status=Accepted`，`cached=true` | `[]` | |
+| 单测（仅 `stdin`） | 该次运行实测 | **固定 1 条** | |
+| 多测（`test_case_dir`） | 各点汇总（CPU/内存峰值、墙钟求和） | **恒 `[]`** | 读 `cases_file` / `output_dir` |
 
 #### `ExecResult` 字段
 
@@ -270,8 +278,8 @@ ExecResult: id, status, exit_code, signal, time_ms, wall_time_ms,
 | `files` | `FileContent[]` | 否 | 写入工作目录的文件（源码等） |
 | `language` | string | 否 | 仅作编译缓存命名空间，不解析工具链 |
 | `artifacts` | string[] | 否 | 编译成功后写入缓存的相对路径；空则不缓存 |
-| `stdin` | string | 否 | 单测标准输入 |
-| `test_cases` | `TestCase[]` | 否 | 多测输入；编译一次、按点运行 |
+| `stdin` | string | 否 | 单测标准输入（无 `test_case_dir` 时） |
+| `test_case_dir` | string | 否 | 多测目录，相对 `TestCaseRoot`；与清单式 `test_cases` 已移除 |
 | `stop_on_fail` | bool | 否 | 多测时遇非 Accepted 是否停止后续测点 |
 | `env` | string[] | 否 | 请求级环境变量，与步骤 `env` 合并 |
 | `limits` | `Limits` | 否 | **仅运行步**资源限额；编译步使用服务端 `Sandbox.CompileLimits` |
@@ -284,9 +292,9 @@ ExecResult: id, status, exit_code, signal, time_ms, wall_time_ms,
 | `name` | string | 否 | 缺省时编译步为 `compile`，运行步为 `run` |
 | `env` | string[] | 否 | 该步附加环境变量 |
 
-响应 `data`：`status` + `message` + `steps[]`（见「响应结构」）。计量与 `cases` 只在各 `steps[i]` 内，无顶层 `time_ms` / `stdout` 等别名。
+响应 `data`：`status` + `message` + `steps[]`；多测另含 `case_count` / `case_finished` / `cases_file` / `output_dir`。计量只在各 `steps[i]` 内。
 
-示例：
+示例（多测；需先把测点放到 `TestCaseRoot/contest-a/p100/`）：
 
 ```bash
 curl -s localhost:8888/api/v1/run -H 'Content-Type: application/json' -d '{
@@ -297,21 +305,22 @@ curl -s localhost:8888/api/v1/run -H 'Content-Type: application/json' -d '{
     {"name": "run", "command": ["./main"]}
   ],
   "artifacts": ["main"],
-  "test_cases": [
-    {"id": "1", "stdin": "1 2\n"},
-    {"id": "2", "stdin": "3 4\n"}
-  ],
+  "test_case_dir": "contest-a/p100",
   "stop_on_fail": true,
   "limits": {"cpu_ms": 2000, "clock_ms": 5000, "memory_kb": 262144}
 }'
 ```
 
-响应 `data` 形状（字段集固定；编译步 `cases=[]`，运行步至少 1 条）：
+响应 `data` 形状（多测时运行步 `cases=[]`，明细在 `cases_file`）：
 
 ```json
 {
   "status": "Accepted",
   "message": "",
+  "case_count": 2,
+  "case_finished": 2,
+  "cases_file": "run-7f3a2c/cases.jsonl",
+  "output_dir": "run-7f3a2c",
   "steps": [
     {
       "index": 0, "name": "compile", "cached": false,
@@ -324,15 +333,14 @@ curl -s localhost:8888/api/v1/run -H 'Content-Type: application/json' -d '{
       "index": 1, "name": "run", "cached": false,
       "status": "Accepted", "exit_code": 0, "signal": 0,
       "time_ms": 12, "wall_time_ms": 25, "memory_kb": 9000,
-      "stdout": "3\n", "stderr": "", "message": "", "oom_killed": false,
-      "cases": [
-        {"id": "1", "status": "Accepted", "exit_code": 0, "signal": 0, "time_ms": 12, "wall_time_ms": 13, "memory_kb": 9000, "stdout": "3\n", "stderr": "", "message": "", "oom_killed": false},
-        {"id": "2", "status": "Accepted", "exit_code": 0, "signal": 0, "time_ms": 10, "wall_time_ms": 12, "memory_kb": 8800, "stdout": "7\n", "stderr": "", "message": "", "oom_killed": false}
-      ]
+      "stdout": "", "stderr": "", "message": "", "oom_killed": false,
+      "cases": []
     }
   ]
 }
 ```
+
+`OutputRoot/run-7f3a2c/cases.jsonl` 每行一条测点计量，并含 `stdout_file` / `stderr_file` 相对路径。
 
 ### `POST /api/v1/tasks`（异步提交）
 
@@ -464,7 +472,7 @@ export SANDBOX_ACCESS_KEYS='demo:change-me,app2:secret2'
 
 | 段 | 关键项 |
 | --- | --- |
-| `Sandbox` | `PoolSize` / `MaxConcurrent` / `WorkDir` / `Seccomp` / `RequireCgroup` / `TaskTTLSeconds`（默认 `604800`=7d）/ `CompileCache` / `DefaultLimits`（运行）/ `CompileLimits`（编译，默认 60s CPU / 120s 墙钟 / 1GiB / 256 进程） |
+| `Sandbox` | `PoolSize` / `MaxConcurrent` / `WorkDir` / `Seccomp` / `RequireCgroup` / `TaskTTLSeconds`（默认 `604800`=7d）/ `MaxTestCases`（默认 2048）/ `TestCaseRoot`（空则 `WorkDir/cases`）/ `OutputRoot`（空则 `WorkDir/outputs`）/ `CompileCache` / `DefaultLimits`（运行）/ `CompileLimits`（编译） |
 | `Sandbox.CompileCache` | `Enabled`（默认 true）/ `TTLSeconds`（默认 `604800`=7d）/ `MaxEntries`（默认 1024）/ `Dir`（空则 `WorkDir/compile-cache`） |
 | `Auth` | `Enabled`（默认 true）/ `SkewSeconds` / `AccessKeys` / `NonceMax` |
 | `Callbacks[]` | `Name` / `URL` / `AccessKeyId` / `SignSecret` / `TimeoutMs` / `MaxRetries` / `RetryBackoffMs` / `AllowPrivateIP` |
@@ -538,7 +546,7 @@ docker run --rm --privileged --cgroupns=host \
 make test                  # 普通单测（auth / callback / 引擎等）
 make test-security         # 安全回归（需可写 cgroup）
 make test-security-verbose
-make test-e2e              # 真实 HTTP/gRPC + 多语言 + OJ/LLM + 鉴权回调
+make test-e2e              # 真实 HTTP/gRPC + 多语言 + 多测 + 鉴权回调
 ```
 
 安全回归覆盖：CPU/墙钟超时、内存与输出限制、进程数、禁网、文件系统只读、挂载/mknod 逃逸、seccomp（ptrace/unshare/setns/clone 命名空间标志、clone3→ENOSYS）、`/proc` 敏感路径与 `/proc/1/root` 同视图约束、并发闸门与 workdir 清理。

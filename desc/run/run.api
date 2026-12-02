@@ -22,11 +22,6 @@ type Step {
 	Env     []string `json:"env,optional"`
 }
 
-type TestCase {
-	Id    string `json:"id,optional"`
-	Stdin string `json:"stdin,optional"`
-}
-
 type ExecResult {
 	Id         string `json:"id"`
 	Status     string `json:"status"`
@@ -59,21 +54,25 @@ type StepResult {
 }
 
 type RunReq {
-	Language   string        `json:"language,optional"`
-	Files      []FileContent `json:"files,optional"`
-	Steps      []Step        `json:"steps"`
-	Artifacts  []string      `json:"artifacts,optional"`
-	Stdin      string        `json:"stdin,optional"`
-	TestCases  []TestCase    `json:"test_cases,optional"`
-	StopOnFail bool          `json:"stop_on_fail,optional"`
-	Env        []string      `json:"env,optional"`
-	Limits     Limits        `json:"limits,optional"`
+	Language    string        `json:"language,optional"`
+	Files       []FileContent `json:"files,optional"`
+	Steps       []Step        `json:"steps"`
+	Artifacts   []string      `json:"artifacts,optional"`
+	Stdin       string        `json:"stdin,optional"`
+	TestCaseDir string        `json:"test_case_dir,optional"`
+	StopOnFail  bool          `json:"stop_on_fail,optional"`
+	Env         []string      `json:"env,optional"`
+	Limits      Limits        `json:"limits,optional"`
 }
 
 type RunResp {
-	Status  string       `json:"status"`
-	Message string       `json:"message"`
-	Steps   []StepResult `json:"steps"`
+	Status       string       `json:"status"`
+	Message      string       `json:"message"`
+	CaseCount    int          `json:"case_count,optional"`
+	CaseFinished int          `json:"case_finished,optional"`
+	CasesFile    string       `json:"cases_file,optional"`
+	OutputDir    string       `json:"output_dir,optional"`
+	Steps        []StepResult `json:"steps"`
 }
 
 @server (

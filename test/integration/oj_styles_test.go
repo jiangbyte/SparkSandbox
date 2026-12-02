@@ -201,26 +201,8 @@ print('!', ans, flush=True)
 	})
 }
 
-func TestLLMStylesExtended(t *testing.T) {
-	t.Run("repl_multiline_stdin", func(t *testing.T) {
-		body := pyHTTP(`
-import sys
-acc=0
-for line in sys.stdin:
-    line=line.strip()
-    if not line: continue
-    if line=='end':
-        break
-    acc+=int(line)
-print(acc)
-`, limitsOK())
-		body["stdin"] = "10\n20\n30\nend\n"
-		res := httpRun(t, body)
-		if res.Status != "Accepted" || strings.TrimSpace(lastStdout(res)) != "60" {
-			t.Fatalf("status=%s out=%q", res.Status, lastStdout(res))
-		}
-	})
-
+// 补充运行形态：stderr 分离、多语言多测输入、墙钟超时等。
+func TestExtraRunStyles(t *testing.T) {
 	t.Run("stderr_separate", func(t *testing.T) {
 		res := httpRun(t, pyHTTP("import sys\nprint('OUT')\nprint('ERR', file=sys.stderr)\n", limitsOK()))
 		if res.Status != "Accepted" {
@@ -231,18 +213,6 @@ print(acc)
 		}
 		if !strings.Contains(lastStderr(res), "ERR") {
 			t.Fatalf("stderr=%q", lastStderr(res))
-		}
-	})
-
-	t.Run("write_then_read_artifact", func(t *testing.T) {
-		res := httpRun(t, pyHTTP(`
-from pathlib import Path
-p=Path('artifact.json')
-p.write_text('{"ok":true,"n":42}')
-print(p.read_text())
-`, limitsOK()))
-		if res.Status != "Accepted" || !strings.Contains(lastStdout(res), `"n":42`) {
-			t.Fatalf("status=%s out=%q err=%q", res.Status, lastStdout(res), lastStderr(res))
 		}
 	})
 

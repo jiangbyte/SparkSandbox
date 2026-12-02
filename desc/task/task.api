@@ -6,7 +6,7 @@ type SubmitReq {
 	Steps       []Step        `json:"steps"`
 	Artifacts   []string      `json:"artifacts,optional"`
 	Stdin       string        `json:"stdin,optional"`
-	TestCases   []TestCase    `json:"test_cases,optional"`
+	TestCaseDir string        `json:"test_case_dir,optional"`
 	StopOnFail  bool          `json:"stop_on_fail,optional"`
 	Env         []string      `json:"env,optional"`
 	Limits      Limits        `json:"limits,optional"`

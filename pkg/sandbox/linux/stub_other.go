@@ -53,6 +53,6 @@ func (r *Runner) PrepareWorkdir([]FileContent) (string, error) {
 
 func (r *Runner) CleanupWorkdir(string) {}
 
-func (r *Runner) RunStep(context.Context, string, []string, string, []string, Limits) Result {
+func (r *Runner) RunStep(context.Context, string, []string, string, string, []string, Limits) Result {
 	return Result{Status: StatusInternalError, Message: "沙箱仅支持 Linux"}
 }
